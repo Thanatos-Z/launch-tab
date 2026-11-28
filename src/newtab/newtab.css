@@ -188,12 +188,13 @@ button:disabled { opacity: .45; cursor: default; }
   padding: clamp(18px, 3vh, 32px) clamp(10px, 2vw, 36px);
   border: 1px solid var(--folder-border); border-radius: 28px;
   background: var(--folder-panel);
-  backdrop-filter: blur(30px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.2);
   box-shadow: 0 30px 90px var(--icon-shadow), inset 0 1px 0 var(--panel-inset);
 }
-#launch.folder-opening #folder-shell { animation: folder-open 420ms cubic-bezier(.18, .89, .32, 1.06) both; }
-#launch.folder-closing #folder-shell { animation: folder-close 240ms cubic-bezier(.3, .7, .4, 1) both; pointer-events: none; }
-#folder-backdrop.backdrop-leaving { animation: backdrop-out 200ms ease-in both; pointer-events: none; }
+#launch.folder-opening #folder-shell { backdrop-filter: none; will-change: transform, opacity; contain: layout paint; animation: folder-open 420ms cubic-bezier(.18, .89, .32, 1.06) both; }
+#launch.folder-closing #folder-shell { backdrop-filter: none; will-change: transform, opacity; contain: layout paint; animation: folder-close 180ms cubic-bezier(.3, 0, .4, 1) both; pointer-events: none; }
+#launch.folder-closing #folder-bar { animation: backdrop-out 150ms ease-out both; pointer-events: none; will-change: opacity; }
+#folder-backdrop.backdrop-leaving { animation: backdrop-out 140ms ease-out both; pointer-events: none; will-change: opacity; }
 @keyframes folder-open { from { opacity: 0; transform: scale(.88); } to { opacity: 1; transform: none; } }
 @keyframes folder-close { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(.9); } }
 @keyframes backdrop-out { from { opacity: 1; } to { opacity: 0; } }

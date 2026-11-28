@@ -198,6 +198,14 @@ async function openFolder(id) {
 function closeFolder() {
   if (!folderId || launch.classList.contains('folder-closing')) return;
   clearTimeout(openTimer);
+  if (prefersCalmMotion()) {
+    folderId = undefined;
+    currentPage = rootPage;
+    launch.classList.remove('folder-closing', 'folder-opening');
+    renderGrid();
+    launch.focus({ preventScroll: true });
+    return;
+  }
   launch.classList.remove('folder-opening');
   launch.classList.add('folder-closing');
   const shell = byId('folder-shell');
@@ -212,14 +220,14 @@ function closeFolder() {
     currentPage = rootPage;
     launch.classList.remove('folder-closing', 'folder-opening');
     renderGrid({ hideBackdrop: false });
-    launch.focus();
+    launch.focus({ preventScroll: true });
     const backdrop = byId('folder-backdrop');
     requestAnimationFrame(() => requestAnimationFrame(() => {
       backdrop.classList.add('backdrop-leaving');
       backdropTimer = setTimeout(() => {
         backdrop.hidden = true;
         backdrop.classList.remove('backdrop-leaving');
-      }, 220);
+      }, 160);
     }));
   };
   // 等动画完整播完，避免计时器提前截断；动画被系统关闭时由回退计时器收尾。
@@ -232,7 +240,7 @@ function closeFolder() {
     shell.removeEventListener('animationend', onEnd);
     clearTimeout(closeTimer);
   };
-  closeTimer = setTimeout(finish, 400);
+  closeTimer = setTimeout(finish, 240);
 }
 
 function pageCount() {
@@ -852,7 +860,7 @@ bindDrag(grid, {
         launch.classList.remove('folder-closing');
         byId('folder-backdrop').classList.remove('backdrop-leaving');
         resolve(finish());
-      }, 260);
+      }, 200);
     });
   },
   isFolder: id => entries.some(entry => entry.id === id && entry.folder),
