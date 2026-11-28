@@ -12,15 +12,7 @@
 .settings-sidebar nav button:hover { background: var(--hover-1); }
 .settings-sidebar nav button[aria-pressed="true"] { background: var(--settings-selected); color: var(--fg); font-weight: 600; }
 .settings-content { padding: 24px 28px 22px; overflow-y: auto; min-height: 0; }
-.settings-close { position: absolute; inset: 20px 22px auto auto; z-index: 2; }
-.settings-close button, .settings-content .settings-close button {
-  display: grid; place-items: center;
-  width: 30px; min-width: 30px; height: 30px; min-height: 30px; padding: 0;
-  border: 0; border-radius: 50%; background: var(--settings-button-bg); color: var(--muted); font-size: 14px; line-height: 1;
-}
-.settings-close button .ui-icon { width: 15px; height: 15px; }
-.settings-close button:hover { background: var(--settings-button-hover); color: var(--fg); }
-.settings-content h2 { margin: 0 52px 16px 0; font-size: calc(19px * var(--font-scale)); font-weight: 650; letter-spacing: -.01em; }
+.settings-content h2 { margin: 0 0 16px 0; font-size: calc(19px * var(--font-scale)); font-weight: 650; letter-spacing: -.01em; }
 .settings-group {
   min-inline-size: 0; margin: 0; padding: 0; border: 1px solid var(--settings-border); border-radius: 12px;
   background: var(--settings-bg); overflow: hidden;
@@ -113,7 +105,6 @@ code { color: var(--accent); font-size: 12px; }
   .settings-sidebar nav { grid-auto-flow: column; grid-auto-columns: 1fr; margin-top: 10px; }
   .settings-sidebar nav button { text-align: center; padding-inline: 6px; }
   .settings-content { padding: 18px 16px; }
-  .settings-close { inset: 12px 12px auto auto; }
   .wallpaper-control { flex-wrap: wrap; justify-content: flex-end; }
 }
 

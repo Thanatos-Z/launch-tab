@@ -492,14 +492,6 @@ function iconActions(tile) {  const list = scopedEntries();
       launch.focus();
     }, false, 'trash');
   }
-  if (index > 0) {
-    const previous = list[index - 1].id;
-    buttons.push(action('前移', entry.name, () => move(entry.id, previous, false), false, 'chevron-left'));
-  }
-  if (index < list.length - 1) {
-    const next = list[index + 1].id;
-    buttons.push(action('后移', entry.name, () => move(entry.id, next, true), false, 'chevron-right'));
-  }
   if (destructiveAction) {
     const divider = document.createElement('hr');
     divider.className = 'menu-divider';

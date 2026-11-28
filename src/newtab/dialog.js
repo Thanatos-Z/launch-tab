@@ -21,6 +21,24 @@ export async function loadDialog(moduleURL, name) {
   return dialog;
 }
 
+export function bindBackdropClose(dialog, onRequestClose = () => dialog.close()) {
+  const isOutside = event => {
+    if (event.target !== dialog) return false;
+    const rect = dialog.getBoundingClientRect();
+    return event.clientX < rect.left || event.clientX > rect.right
+      || event.clientY < rect.top || event.clientY > rect.bottom;
+  };
+  let startedOutside = false;
+  dialog.addEventListener('pointerdown', event => {
+    startedOutside = event.button === 0 && isOutside(event);
+  });
+  dialog.addEventListener('click', event => {
+    const outside = startedOutside && isOutside(event);
+    startedOutside = false;
+    if (outside) onRequestClose();
+  });
+}
+
 let actionDialog;
 
 export async function askAction({ title, message = '', accept, icon, destructive = false }) {

@@ -1,4 +1,4 @@
-import { loadDialog } from '../dialog.js';
+import { bindBackdropClose, loadDialog } from '../dialog.js';
 import { BUILT_IN_ENGINES, usableTemplate } from '../prefs.js';
 import { bindBackupControls } from './backup.js';
 import { bindWallpaperControls } from './wallpaper.js';
@@ -223,6 +223,7 @@ async function mount() {
   bindSearchEngine(saved);
   bindWallpaperControls();
   bindBackupControls();
+  bindBackdropClose(dialog);
   return dialog;
 }
 

@@ -1,4 +1,4 @@
-import { loadDialog } from '../dialog.js';
+import { askAction, bindBackdropClose, loadDialog } from '../dialog.js';
 import { requestIconAccess } from '../icons.js';
 
 function parseAddress(input) {
@@ -24,6 +24,31 @@ export function createEditor({ getEntries, getFolderId, changeEntries, getIcon, 
     const editorStatus = byId('editor-status');
     let editing;
     let destinationFolder;
+    let initialAddress = '';
+    let initialName = '';
+    let confirmingClose = false;
+    const isDirty = () => address.value.trim() !== initialAddress.trim() || nameInput.value.trim() !== initialName.trim();
+
+    async function requestClose() {
+      if (byId('save').disabled || confirmingClose) return;
+      if (!isDirty()) {
+        editorDialog.close();
+        return;
+      }
+      confirmingClose = true;
+      try {
+        if (await askAction({
+          title: '放弃未保存的修改？',
+          message: '关闭后，刚填写的内容不会保存。',
+          accept: '放弃修改',
+          destructive: true
+        })) {
+          editorDialog.close();
+        }
+      } finally {
+        confirmingClose = false;
+      }
+    }
 
     byId('editor').onsubmit = async event => {
       event.preventDefault();
@@ -73,16 +98,19 @@ export function createEditor({ getEntries, getFolderId, changeEntries, getIcon, 
         }
       }
     };
-    byId('cancel').onclick = () => editorDialog.close();
+    bindBackdropClose(editorDialog, requestClose);
     editorDialog.addEventListener('cancel', event => {
-      if (byId('save').disabled) event.preventDefault();
+      event.preventDefault();
+      requestClose();
     });
 
     function openEditor(entry, parent) {
       editing = entry?.id;
       destinationFolder = parent;
-      address.value = entry?.url ?? '';
-      nameInput.value = entry?.name ?? '';
+      initialAddress = entry?.url ?? '';
+      initialName = entry?.name ?? '';
+      address.value = initialAddress;
+      nameInput.value = initialName;
       const folder = getEntries().find(item => item.id === parent && item.folder);
       byId('editor-heading').textContent = entry ? '编辑图标' : folder ? `添加图标到「${folder.name}」` : '添加图标';
       byId('save').textContent = entry ? '保存修改' : '添加图标';
