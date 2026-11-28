@@ -57,29 +57,45 @@ async function getAssetKeys() {
   });
 }
 
+function sanitizeEntries(value, { keepFolderIds = false } = {}) {
+  const entries = [];
+  const folders = new Set();
+  for (const item of value) {
+    if (!item || typeof item.id !== 'string' || !item.id || item.id === gear.id) continue;
+    if (item.folder === true) {
+      folders.add(item.id);
+      entries.push({ id: item.id, name: String(item.name || '文件夹').slice(0, 120), folder: true });
+      continue;
+    }
+    let url;
+    try {
+      url = new URL(item.url);
+    } catch {
+      continue;
+    }
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
+    entries.push({
+      id: item.id,
+      name: String(item.name || url.hostname).slice(0, 120),
+      url: url.href,
+      ...(keepFolderIds && typeof item.folderId === 'string' ? { folderId: item.folderId } : {})
+    });
+  }
+  if (keepFolderIds) {
+    for (const entry of entries) {
+      if (entry.folderId && !folders.has(entry.folderId)) delete entry.folderId;
+    }
+  }
+  return entries;
+}
+
 async function seedEntries() {
   try {
     const response = await fetch(new URL('../../data/links.json', import.meta.url));
     if (!response.ok) throw new Error('默认数据不存在。');
     const data = await response.json();
     if (!Array.isArray(data?.entries)) throw new Error('默认数据格式不对。');
-    const entries = [];
-    for (const item of data.entries) {
-      if (!item || typeof item.id !== 'string' || !item.id || item.id === gear.id) continue;
-      if (item.folder === true) {
-        entries.push({ id: item.id, name: String(item.name || '文件夹').slice(0, 120), folder: true });
-        continue;
-      }
-      let url;
-      try {
-        url = new URL(item.url);
-      } catch {
-        continue;
-      }
-      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
-      entries.push({ id: item.id, name: String(item.name || url.hostname).slice(0, 120), url: url.href });
-    }
-    return entries;
+    return sanitizeEntries(data.entries);
   } catch {
     return [];
   }
@@ -98,4 +114,4 @@ function includesOrigin(list, origin) {
   return list.some(entry => entry.url && new URL(entry.url).origin === origin);
 }
 
-export { assetStore, gear, getAssetKeys, getAssets, includesOrigin, readEntries, seedEntries };
+export { assetStore, gear, getAssetKeys, getAssets, includesOrigin, readEntries, sanitizeEntries, seedEntries };

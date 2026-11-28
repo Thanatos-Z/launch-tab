@@ -12,7 +12,7 @@ import {
   reorderIcons,
   withoutFolder
 } from './ordering.js';
-import { DEFAULT_PREFS, applyNames, applyPrefs, pageSizeFor, readPrefs } from './prefs.js';
+import { BUILT_IN_ENGINES, DEFAULT_PREFS, applyNames, applyPrefs, pageSizeFor, prefersCalmMotion, readPrefs, usableTemplate } from './prefs.js';
 import './settings/wallpaper.js';
 
 const byId = id => document.getElementById(id);
@@ -302,9 +302,6 @@ function renderGrid({ hideBackdrop = true } = {}) {
   }
   byId('folder-bar').hidden = !folder;
   byId('folder-backdrop').hidden = !folder && hideBackdrop;
-  if (folder) {
-    grid.style.setProperty('--folder-cols', Math.max(1, Math.min(prefs.gridCols, scoped.length)));
-  }
   byId('folder-name').value = folder?.name ?? '';
   launch.toggleAttribute('data-folder', Boolean(folder));
   const count = Math.max(1, Math.ceil(scoped.length / pageSize));
@@ -575,31 +572,15 @@ document.addEventListener('keydown', event => {
   turnPage(event.key === 'ArrowRight' ? 1 : -1);
 });
 
-const builtInEngines = {
-  google: { name: 'Google', icon: '../../assets/engines/google.svg', url: query => `https://www.google.com/search?q=${encodeURIComponent(query)}` },
-  bing: { name: 'Bing', icon: '../../assets/engines/bing.png', url: query => `https://www.bing.com/search?q=${encodeURIComponent(query)}` },
-  duckduckgo: { name: 'DuckDuckGo', icon: '../../assets/engines/duckduckgo.svg', url: query => `https://duckduckgo.com/?q=${encodeURIComponent(query)}` },
-  baidu: { name: '百度', icon: '../../assets/engines/baidu.svg', url: query => `https://www.baidu.com/s?wd=${encodeURIComponent(query)}` }
-};
 let customEngines = [];
-let searchEngines = { ...builtInEngines };
+let searchEngines = { ...BUILT_IN_ENGINES };
 let searchEngine = 'google';
 const engineButton = byId('engine-button');
 const searchForm = byId('search-form');
 const searchInput = byId('search-input');
 
-function usableTemplate(template) {
-  if (typeof template !== 'string' || !template.includes('{q}')) return false;
-  try {
-    const url = new URL(template.replaceAll('{q}', 'test'));
-    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
-  } catch {
-    return false;
-  }
-}
-
 function rebuildEngines() {
-  searchEngines = { ...builtInEngines };
+  searchEngines = { ...BUILT_IN_ENGINES };
   for (const engine of customEngines) {
     if (!engine || typeof engine.id !== 'string' || typeof engine.name !== 'string' || !usableTemplate(engine.template)) continue;
     searchEngines[engine.id] = {
@@ -820,8 +801,7 @@ async function ensureIcons() {
 }
 
 function settleTile(id, point) {
-  if (!point || document.documentElement.classList.contains('calm-motion')
-    || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  if (!point || prefersCalmMotion()) return;
   const tile = grid.querySelector(`[data-tile="${CSS.escape(id)}"]`);
   const icon = tile?.querySelector('.icon');
   if (!icon) return;
@@ -862,8 +842,7 @@ bindDrag(grid, {
       renderGrid();
       return true;
     };
-    if (document.documentElement.classList.contains('calm-motion')
-      || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (prefersCalmMotion()) {
       return Promise.resolve(finish());
     }
     launch.classList.add('folder-closing');

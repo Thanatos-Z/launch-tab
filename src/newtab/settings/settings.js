@@ -1,4 +1,5 @@
 import { loadDialog } from '../dialog.js';
+import { BUILT_IN_ENGINES, usableTemplate } from '../prefs.js';
 import { bindBackupControls } from './backup.js';
 import { bindWallpaperControls } from './wallpaper.js';
 
@@ -75,25 +76,16 @@ function bindNameDisplay(saved) {
   };
 }
 
-const defaultEngines = [['google', 'Google'], ['bing', 'Bing'], ['duckduckgo', 'DuckDuckGo'], ['baidu', '百度']];let customEngines = [];
+let customEngines = [];
 let selectedEngine = 'google';
-
-function usableTemplate(template) {
-  if (typeof template !== 'string' || !template.includes('{q}')) return false;
-  try {
-    const url = new URL(template.replaceAll('{q}', 'test'));
-    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
-  } catch {
-    return false;
-  }
-}
 
 function renderEngineSettings() {
   const select = byId('search-engine');
-  const known = [...defaultEngines.map(([value]) => value), ...customEngines.map(engine => engine.id)];
+  const builtIns = Object.entries(BUILT_IN_ENGINES);
+  const known = [...builtIns.map(([value]) => value), ...customEngines.map(engine => engine.id)];
   if (!known.includes(selectedEngine)) selectedEngine = 'google';
   select.replaceChildren(
-    ...defaultEngines.map(([value, label]) => new Option(label, value)),
+    ...builtIns.map(([value, { name }]) => new Option(name, value)),
     ...customEngines.map(engine => new Option(engine.name, engine.id))
   );
   select.value = selectedEngine;

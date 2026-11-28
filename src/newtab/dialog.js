@@ -23,7 +23,7 @@ export async function loadDialog(moduleURL, name) {
 
 let actionDialog;
 
-export async function askAction({ title, message = '', accept, value, icon, destructive = false }) {
+export async function askAction({ title, message = '', accept, icon, destructive = false }) {
   actionDialog ??= loadDialog(import.meta.url, 'action-dialog').catch(error => {
     actionDialog = undefined;
     throw error;
@@ -32,10 +32,8 @@ export async function askAction({ title, message = '', accept, value, icon, dest
   if (dialog.open) return null;
   const heading = dialog.querySelector('#action-title');
   const description = dialog.querySelector('#action-message');
-  const input = dialog.querySelector('#action-input');
   const submit = dialog.querySelector('#action-submit');
   dialog.querySelector('#action-cancel').onclick = () => dialog.close('cancel');
-  const isInput = value !== undefined;
   const preview = dialog.querySelector('#action-preview');
   preview.replaceChildren(...(icon ? [icon.cloneNode(true)] : []));
   preview.hidden = !icon;
@@ -44,21 +42,13 @@ export async function askAction({ title, message = '', accept, value, icon, dest
   description.hidden = !message;
   if (message) dialog.setAttribute('aria-describedby', description.id);
   else dialog.removeAttribute('aria-describedby');
-  input.parentElement.hidden = !isInput;
-  input.disabled = !isInput;
-  input.required = isInput;
-  input.value = value ?? '';
   submit.textContent = accept;
   submit.classList.toggle('destructive', destructive);
   dialog.returnValue = '';
   dialog.showModal();
-  if (isInput) {
-    input.focus();
-    input.select();
-  }
   return new Promise(resolve => {
     dialog.addEventListener('close', () => {
-      resolve(dialog.returnValue === 'accept' ? (isInput ? input.value.trim() : true) : null);
+      resolve(dialog.returnValue === 'accept');
     }, { once: true });
   });
 }

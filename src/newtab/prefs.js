@@ -76,3 +76,27 @@ export function applyPrefs(prefs) {
   root.style.setProperty('--grid-cols', prefs.gridCols);
   root.style.setProperty('--grid-rows', prefs.gridRows);
 }
+
+export const BUILT_IN_ENGINES = {
+  google: { name: 'Google', icon: '../../assets/engines/google.svg', url: query => `https://www.google.com/search?q=${encodeURIComponent(query)}` },
+  bing: { name: 'Bing', icon: '../../assets/engines/bing.png', url: query => `https://www.bing.com/search?q=${encodeURIComponent(query)}` },
+  duckduckgo: { name: 'DuckDuckGo', icon: '../../assets/engines/duckduckgo.svg', url: query => `https://duckduckgo.com/?q=${encodeURIComponent(query)}` },
+  baidu: { name: '百度', icon: '../../assets/engines/baidu.svg', url: query => `https://www.baidu.com/s?wd=${encodeURIComponent(query)}` }
+};
+
+export function usableTemplate(template) {
+  if (typeof template !== 'string' || !template.includes('{q}')) return false;
+  try {
+    const url = new URL(template.replaceAll('{q}', 'test'));
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+export function prefersCalmMotion() {
+  return Boolean(
+    document.documentElement?.classList.contains('calm-motion')
+    || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  );
+}

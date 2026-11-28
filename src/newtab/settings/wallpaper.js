@@ -90,7 +90,7 @@ export function bindWallpaperControls() {
   const removeBackground = byId('remove-background');
   const backgroundFit = byId('wallpaper-fit');
   syncControls = ({ color, blur = 0, image, fit = 'cover' }) => {
-    backgroundColor.value = color ?? '#0e0818';
+    backgroundColor.value = color ?? '#120d0b';
     backgroundBlur.value = blur;
     byId('blur-value').value = blur;
     backgroundBlur.disabled = !image;

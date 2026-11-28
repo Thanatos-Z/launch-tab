@@ -1,3 +1,5 @@
+import { prefersCalmMotion } from './prefs.js';
+
 function reorderIcons(list, id, target, after) {
   const entry = list.find(item => item.id === id);
   if (!entry || !list.some(item => item.id === target && item.folderId === entry.folderId)) throw new Error('入口已在另一个标签页修改。');
@@ -88,14 +90,9 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
     return x < box.left + zone ? -1 : x > box.right - zone ? 1 : 0;
   };
 
-  const motionOff = () => Boolean(
-    document.documentElement?.classList.contains('calm-motion')
-    || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  );
-
   // 空位换位置时，让其他图标从旧位置平滑滑到新位置。
   function shiftLayout(mutate) {
-    if (motionOff()) {
+    if (prefersCalmMotion()) {
       mutate();
       return;
     }

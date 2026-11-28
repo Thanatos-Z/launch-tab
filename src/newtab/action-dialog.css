@@ -5,6 +5,5 @@
 #action-preview > .icon { width: 46px; height: 46px; border-radius: 12px; font-size: 22px; }
 #action-title { font-size: 21px; overflow-wrap: anywhere; }
 #action-message { margin: 5px 0 0; color: var(--muted); overflow-wrap: anywhere; }
-#action-input-row { display: grid; gap: 6px; margin-top: 14px; }
 .action-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px; }
-#action-submit.destructive { background: #f3acaa; color: #361414; }
+#action-submit.destructive { background: var(--destructive); color: var(--destructive-fg); }

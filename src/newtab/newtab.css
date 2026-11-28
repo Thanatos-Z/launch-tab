@@ -10,8 +10,6 @@
   --search-width: 560px;
   --fg: #f3ece5;
   --muted: #b9a99d;
-  --line: #4a3b31;
-  --surface: #1e1713;
   --accent: #f6b47c;
   --accent-fg: #2b1608;
   --page-bg: #120d0b;
@@ -24,7 +22,6 @@
   --hover-2: #ffffff1f;
   --overlay-1: #ffffff10;
   --overlay-2: #ffffff1a;
-  --overlay-3: #ffffff2e;
   --icon-a: #241b16;
   --icon-b: #17100d;
   --icon-inset: #ffffff1f;
@@ -46,6 +43,8 @@
   --menu-hover: #ffffff14;
   --menu-divider: #ffffff1a;
   --destructive: #ffada6;
+  --destructive-fg: #361414;
+  --dialog-backdrop: #05030a66;
   --sidebar: #17100cf2;
   --settings-bg: #ffffff07;
   --settings-border: #ffffff1a;
@@ -67,8 +66,6 @@ html[data-theme="light"] {
   color-scheme: light;
   --fg: #2b231c;
   --muted: #7a6a5d;
-  --line: #d8cec3;
-  --surface: #fff;
   --accent: #b4622a;
   --accent-fg: #fff;
   --page-bg: #f7f3ee;
@@ -81,7 +78,6 @@ html[data-theme="light"] {
   --hover-2: #00000012;
   --overlay-1: #00000008;
   --overlay-2: #00000010;
-  --overlay-3: #00000014;
   --icon-a: #fff;
   --icon-b: #f3ece4;
   --icon-inset: #ffffff;
@@ -103,6 +99,8 @@ html[data-theme="light"] {
   --menu-hover: #0000000d;
   --menu-divider: #00000014;
   --destructive: #b42318;
+  --destructive-fg: #fff;
+  --dialog-backdrop: #00000038;
   --sidebar: #faf6f1;
   --settings-bg: #ffffffb3;
   --settings-border: #00000014;
@@ -259,7 +257,7 @@ html[data-name-hover="true"] #launch:not(.show-names) .tile:focus-visible .tile-
 #launch-status { text-align: center; color: var(--muted); }
 dialog, #launcher-menu { color: inherit; background: var(--panel); border: 1px solid var(--panel-border); box-shadow: 0 24px 60px var(--panel-shadow); backdrop-filter: blur(28px) saturate(1.6); }
 dialog { width: min(760px, calc(100% - 32px)); padding: clamp(18px, 4vw, 26px); border-radius: 20px; }
-dialog::backdrop { background: #05030a66; }
+dialog::backdrop { background: var(--dialog-backdrop); }
 #launcher-menu { position: fixed; inset: unset; margin: 0; padding: 5px; min-width: 148px; border-radius: 14px; }
 #launcher-menu button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; border: 0; border-radius: 7px; background: none; padding: 6px 12px; text-align: left; }
 #launcher-menu .ui-icon { width: 16px; height: 16px; opacity: .72; }
@@ -267,9 +265,8 @@ dialog::backdrop { background: #05030a66; }
 #launcher-menu button:focus-visible { outline-offset: -2px; }
 #launcher-menu .menu-divider { height: 1px; border: 0; margin: 5px 6px; background: var(--menu-divider); }
 #launcher-menu .destructive { color: var(--destructive); }
-dialog header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-dialog header { justify-content: space-between; margin-bottom: 24px; }
-h1 { margin: 0; font-size: 27px; letter-spacing: -.02em; }
+dialog header { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 24px; }
+h1 { margin: 0; font-size: calc(27px * var(--font-scale)); letter-spacing: -.02em; }
 dialog button, dialog input { border: 1px solid var(--input-border); border-radius: 9px; background: var(--input-bg); color: inherit; padding: 8px 12px; }
 dialog button { min-height: 40px; }
 dialog button:hover:not(:disabled) { filter: brightness(1.12); }
@@ -284,7 +281,10 @@ small, .hint { color: var(--muted); }
 
 html[data-hide-search="true"] #search-form { display: none; }
 html[data-theme="light"] #engine-button img.mono { filter: none; opacity: .78; }
-h1 { font-size: calc(27px * var(--font-scale)); }
+html[data-theme="light"] #engine-button[data-engine="google"] #engine-mark { color: #1a73e8; }
+html[data-theme="light"] #engine-button[data-engine="bing"] #engine-mark { color: #0078d4; }
+html[data-theme="light"] #engine-button[data-engine="duckduckgo"] #engine-mark { color: #de5833; }
+html[data-theme="light"] #engine-button[data-engine="baidu"] #engine-mark { color: #2932e1; }
 html.calm-motion .tile > .icon,
 html.calm-motion .page-dot::before { transition: none; }
 html.calm-motion .tile[data-drop="into"] > .icon,
