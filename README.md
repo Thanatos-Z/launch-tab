@@ -2,6 +2,8 @@
 
 Launch Tab 是一款轻量级 Chrome 扩展，把 `chrome://newtab` 换成 macOS Launchpad 风格的网址启动台。默认每页 7 列 × 4 行，可在设置里调整行列、主题、字号和动画。无需安装依赖或构建。
 
+![Launch Tab 界面预览](docs/preview.png)
+
 ## 安装与更新
 
 1. 在 Chrome 打开 `chrome://extensions`，开启「开发者模式」。
