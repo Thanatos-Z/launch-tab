@@ -1,9 +1,20 @@
 import { askAction } from './dialog.js';
 import { assetStore, gear, includesOrigin, readEntries } from './storage.js';
 import { fetchIcon, hasIconAccess, iconChanges } from './icons.js';
-import { bindDrag, collapseSmallFolders, groupIcons, moveOutOfFolder, reorderIcons, withoutFolder } from './ordering.js';
+import {
+  bindDrag,
+  collapseSmallFolders,
+  groupIcons,
+  moveOutInto as moveOutIntoList,
+  moveOutOfFolder,
+  moveOutRelative as moveOutRelativeToList,
+  moveOutToEnd as moveOutToEndList,
+  reorderIcons,
+  withoutFolder
+} from './ordering.js';
 import { createEditor } from './editor/editor.js';
 import { applyNames, openSettings } from './settings/settings.js';
+import { DEFAULT_PREFS, applyPrefs, pageSizeFor, readPrefs } from './prefs.js';
 
 const byId = id => document.getElementById(id);
 const grid = byId('grid');
@@ -17,7 +28,12 @@ const statusTimer = new MutationObserver(() => {
 });
 statusTimer.observe(launchStatus, { childList: true, characterData: true, subtree: true });
 const launcherMenu = byId('launcher-menu');
-const pageSize = 28;
+let pageSize = 28;
+let prefs = readPrefs();
+const colorScheme = window.matchMedia?.('(prefers-color-scheme: light)');
+colorScheme?.addEventListener?.('change', () => {
+  if (prefs.theme === 'system') applyPrefs(prefs);
+});
 let currentPage = 0;
 let rootPage = 0;
 let folderId;
@@ -118,7 +134,7 @@ async function openFolder(id) {
     void byId('folder-shell').offsetWidth;
     launch.classList.add('folder-opening');
     setTimeout(() => launch.classList.remove('folder-opening'), 480);
-    byId('folder-name').focus();
+    launch.focus({ preventScroll: true });
   } else {
     launch.focus();
   }
@@ -163,16 +179,58 @@ function closeFolder() {
   closeTimer = setTimeout(finish, 400);
 }
 
+function pageCount() {
+  return Math.max(1, Math.ceil(scopedEntries().length / pageSize));
+}
+
+let pageAnimTimer;
+function animatePage(direction) {
+  grid.classList.remove('page-next', 'page-prev');
+  void grid.offsetWidth;
+  grid.classList.add(direction > 0 ? 'page-next' : 'page-prev');
+  clearTimeout(pageAnimTimer);
+  pageAnimTimer = setTimeout(() => grid.classList.remove('page-next', 'page-prev'), 280);
+}
+
+function goToPage(index) {
+  const next = Math.max(0, Math.min(index, pageCount() - 1));
+  if (next === currentPage) return;
+  const direction = next > currentPage ? 1 : -1;
+  currentPage = next;
+  renderGrid();
+  animatePage(direction);
+}
+
+function renderDots(count) {
+  byId('pagination').hidden = count === 1 || !prefs.showDots;
+  const dots = byId('page-dots');
+  if (dots.children.length !== count) {
+    dots.replaceChildren(...Array.from({ length: count }, (_, index) => {
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = 'page-dot';
+      dot.onclick = () => goToPage(index);
+      return dot;
+    }));
+  }
+  [...dots.children].forEach((dot, index) => {
+    dot.classList.toggle('active', index === currentPage);
+    dot.setAttribute('aria-label', `第 ${index + 1} 页`);
+    if (index === currentPage) dot.setAttribute('aria-current', 'page');
+    else dot.removeAttribute('aria-current');
+  });
+}
+
 function visibleEntries() {
   const list = scopedEntries();
-  const pageCount = Math.max(1, Math.ceil(list.length / pageSize));
-  currentPage = Math.max(0, Math.min(currentPage, pageCount - 1));
-  byId('pagination').hidden = pageCount === 1;
-  byId('page-number').textContent = `${currentPage + 1} / ${pageCount}`;
-  byId('previous-page').disabled = currentPage === 0;
-  byId('next-page').disabled = currentPage === pageCount - 1;
+  const count = pageCount();
+  currentPage = Math.max(0, Math.min(currentPage, count - 1));
+  renderDots(count);
   return list.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
 }
+
+// 只有点中图标本身才算点中磁贴；键盘触发的 click（detail 0）始终放行
+const onIcon = event => Boolean(event.target.closest('.icon')) || event.detail === 0;
 
 function renderGrid({ hideBackdrop = true } = {}) {
   generation++;
@@ -184,7 +242,11 @@ function renderGrid({ hideBackdrop = true } = {}) {
   }
   byId('folder-bar').hidden = !folder;
   byId('folder-backdrop').hidden = !folder && hideBackdrop;
-  byId('folder-name').textContent = folder?.name ?? '';
+  if (folder) {
+    const count = scopedEntries().length;
+    grid.style.setProperty('--folder-cols', Math.max(1, Math.min(prefs.gridCols, count)));
+  }
+  byId('folder-name').value = folder?.name ?? '';
   launch.toggleAttribute('data-folder', Boolean(folder));
   const focused = document.activeElement?.dataset.tile;
   grid.replaceChildren(...visibleEntries().map(entry => {
@@ -199,6 +261,13 @@ function renderGrid({ hideBackdrop = true } = {}) {
     icon.setAttribute('aria-hidden', 'true');
     if (entry.url) {
       tile.href = entry.url;
+      if (prefs.iconTarget === 'newtab') {
+        tile.target = '_blank';
+        tile.rel = 'noopener';
+      }
+      tile.addEventListener('click', event => {
+        if (!onIcon(event)) event.preventDefault();
+      });
       const origin = new URL(entry.url).origin;
       icon.dataset.origin = origin;
       const cached = iconURLs.get(origin);
@@ -210,10 +279,11 @@ function renderGrid({ hideBackdrop = true } = {}) {
         icon.append(image);
       } else {
         icon.textContent = Array.from(entry.name)[0].toLocaleUpperCase();
+        tile.addEventListener('click', event => openWithIcon(event, entry));
       }
     } else if (entry.folder) {
       tile.type = 'button';
-      tile.onclick = () => openFolder(entry.id);
+      tile.onclick = event => { if (onIcon(event)) openFolder(entry.id); };
       icon.classList.add('folder');
       for (const child of entries.filter(item => item.folderId === entry.id).slice(0, 9)) {
         const mini = document.createElement('span');
@@ -233,16 +303,18 @@ function renderGrid({ hideBackdrop = true } = {}) {
       }
     } else {
       tile.type = 'button';
-      tile.onclick = () => openSettings().catch(error => { launchStatus.textContent = error.message; });
+      tile.onclick = event => {
+        if (onIcon(event)) openSettings().catch(error => { launchStatus.textContent = error.message; });
+      };
       icon.classList.add('gear');
       icon.append(byId('gear').content.cloneNode(true));
     }
+    tile.draggable = false;
     const label = document.createElement('span');
     label.className = 'tile-name';
     label.textContent = entry.name;
     tile.append(icon, label);
     item.append(tile);
-    tile.draggable = true;
     return item;
   }));
   const empty = byId('empty');
@@ -298,11 +370,6 @@ async function move(id, target, after) {
   }
 }
 
-async function renameFolder(entry) {
-  const name = await askAction({ title: '重命名文件夹', accept: '保存名称', value: entry.name });
-  if (name) await changeEntries(items => items.map(item => item.id === entry.id ? { ...item, name } : item));
-}
-
 function iconActions(tile) {  const list = scopedEntries();
   const index = list.findIndex(entry => entry.id === tile.dataset.tile);
   if (index < 0) return [];
@@ -327,7 +394,13 @@ function iconActions(tile) {  const list = scopedEntries();
     }
   } else if (entry.folder) {
     buttons.push(action('添加图标', entry.name, () => openEditor(undefined, entry.id), false, 'plus'));
-    buttons.push(action('重命名文件夹', entry.name, () => renameFolder(entry), false, 'pencil'));
+    buttons.push(action('重命名文件夹', entry.name, async () => {
+      if (folderId === entry.id) byId('folder-name').focus();
+      else {
+        await openFolder(entry.id);
+        byId('folder-name').focus();
+      }
+    }, false, 'pencil'));
     destructiveAction = action('解散文件夹', entry.name, async () => {
       if (!await askAction({
         title: `解散「${entry.name}」？`, message: '文件夹中的图标会移回启动台，不会被删除。',
@@ -372,7 +445,7 @@ function openLauncherMenu(x, y, tile) {
 }
 launch.addEventListener('contextmenu', event => {
   event.preventDefault();
-  openLauncherMenu(event.clientX, event.clientY, event.target.closest('.tile'));
+  openLauncherMenu(event.clientX, event.clientY, event.target.closest('.icon')?.closest('.tile') ?? null);
 });
 launch.addEventListener('keydown', event => {
   if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
@@ -380,14 +453,51 @@ launch.addEventListener('keydown', event => {
   const bounds = event.target.getBoundingClientRect();
   openLauncherMenu(Math.max(12, bounds.left), Math.max(12, bounds.top), event.target.closest('.tile'));
 });
-function turnPage(delta) {  currentPage += delta;
-  renderGrid();
-  if (document.activeElement === document.body) {
-    (byId('pagination').querySelector('button:not(:disabled)') ?? launch).focus();
-  }
+function turnPage(delta) {
+  goToPage(currentPage + delta);
 }
-byId('previous-page').onclick = () => turnPage(-1);
-byId('next-page').onclick = () => turnPage(1);
+
+function crossPage(id, direction) {
+  const list = scopedEntries();
+  const count = Math.max(1, Math.ceil(list.length / pageSize));
+  const targetPage = currentPage + direction;
+  if (targetPage < 0 || targetPage >= count) return Promise.resolve(false);
+  const target = list[targetPage * pageSize];
+  if (!target || target.id === id) return Promise.resolve(false);
+  goToPage(targetPage);
+  return new Promise(resolve => {
+    // 先翻到目标页，稍等再把图标放进去，避免一跨页就顶掉原有图标。
+    setTimeout(() => {
+      move(id, target.id, direction > 0).then(() => resolve(true), () => resolve(false));
+    }, 650);
+  });
+}
+
+let wheelTotal = 0;
+let wheelTimer;
+let wheelLocked = false;
+launch.addEventListener('wheel', event => {
+  if (event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+  if (pageCount() < 2) return;
+  event.preventDefault();
+  if (wheelLocked) return;
+  wheelTotal += event.deltaX;
+  clearTimeout(wheelTimer);
+  wheelTimer = setTimeout(() => { wheelTotal = 0; }, 180);
+  if (Math.abs(wheelTotal) < 70) return;
+  turnPage(wheelTotal > 0 ? 1 : -1);
+  wheelTotal = 0;
+  wheelLocked = true;
+  setTimeout(() => { wheelLocked = false; }, 320);
+}, { passive: false });
+
+document.addEventListener('keydown', event => {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  if (event.target.closest?.('input, textarea, [contenteditable="true"]')) return;
+  if (pageCount() < 2) return;
+  event.preventDefault();
+  turnPage(event.key === 'ArrowRight' ? 1 : -1);
+});
 
 const builtInEngines = {
   google: { name: 'Google', icon: '../../assets/engines/google.svg', url: query => `https://www.google.com/search?q=${encodeURIComponent(query)}` },
@@ -465,7 +575,18 @@ searchForm.onsubmit = event => {
   event.preventDefault();
   const query = searchInput.value.trim();
   if (!query) return;
-  location.assign((searchEngines[searchEngine] ?? searchEngines.google).url(query));
+  const target = (searchEngines[searchEngine] ?? searchEngines.google).url(query);
+  if (prefs.searchTarget === 'newtab') {
+    const link = document.createElement('a');
+    link.href = target;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } else {
+    location.assign(target);
+  }
 };
 
 byId('folder-backdrop').onclick = () => {
@@ -477,15 +598,42 @@ document.addEventListener('keydown', event => {
     closeFolder();
   }
 });
-byId('folder-name').onclick = async () => {
+async function saveFolderName(id, name) {
+  await changeEntries(items => items.map(item => item.id === id ? { ...item, name } : item));
+}
+
+const folderName = byId('folder-name');
+folderName.addEventListener('focus', () => {
+  setTimeout(() => folderName.select(), 0);
+});
+folderName.addEventListener('keydown', event => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    folderName.blur();
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    const folder = entries.find(entry => entry.id === folderId && entry.folder);
+    folderName.value = folder?.name ?? '';
+    folderName.blur();
+  }
+});
+folderName.addEventListener('change', async () => {
   const folder = entries.find(entry => entry.id === folderId && entry.folder);
   if (!folder) return;
-  try {
-    await renameFolder(folder);
-  } catch (error) {
-    launchStatus.textContent = error.message || '重命名未保存，请重试。';
+  const name = folderName.value.trim().slice(0, 120);
+  if (!name) {
+    folderName.value = folder.name;
+    return;
   }
-};
+  if (name === folder.name) return;
+  try {
+    await saveFolderName(folder.id, name);
+  } catch (error) {
+    folderName.value = folder.name;
+    launchStatus.textContent = error.message || '名称未保存，请重试。';
+  }
+});
 const openEditor = createEditor({ getEntries: () => entries, getFolderId: () => folderId, changeEntries, getIcon, launchStatus });
 
 function getIcon(entry, access, reuseCached) {
@@ -497,14 +645,34 @@ function getIcon(entry, access, reuseCached) {
   });
 }
 
+// 点开没有图标的入口时先补一次，最多等 2.5 秒再跳转
+async function openWithIcon(event, entry) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+  if (!onIcon(event)) return;
+  event.preventDefault();
+  const url = entry.url;
+  if (prefs.iconTarget === 'newtab') {
+    // 同步打开，避免 await 之后丢失用户手势被拦截；图标在后台补。
+    window.open(url, '_blank', 'noopener');
+    fetchIcon(entry, { access: hasIconAccess(), reuseCached: true, onStatus() {}, onSaved: () => { resetIconURLs(); renderGrid(); } })
+      .catch(() => {});
+    return;
+  }
+  await Promise.race([
+    fetchIcon(entry, { access: hasIconAccess(), reuseCached: true, onStatus() {}, onSaved() {} }).catch(() => {}),
+    new Promise(resolve => setTimeout(resolve, 2500))
+  ]);
+  location.href = url;
+}
+
 let autoFetching = false;
 async function ensureIcons() {
   if (autoFetching) return;
   autoFetching = true;
   try {
-    const { iconAutoFetchAt, autoIcons } = await chrome.storage.local.get(['iconAutoFetchAt', 'autoIcons']);
-    if (autoIcons !== true) return;
-    if (Date.now() - (iconAutoFetchAt ?? 0) < 12 * 60 * 60 * 1000) return;
+    const { autoIcons, iconsRefresh, autoIconsEvery, iconAutoFetchAt } = await chrome.storage.local.get(['autoIcons', 'iconsRefresh', 'autoIconsEvery', 'iconAutoFetchAt']);
+    if (iconsRefresh) await chrome.storage.local.remove('iconsRefresh');
+    if (autoIcons !== true && !iconsRefresh) return;
     if (!await hasIconAccess()) return;
     const seen = new Set();
     const missing = [];
@@ -516,8 +684,14 @@ async function ensureIcons() {
       if (!await assetStore('readonly', store => store.get(origin)).catch(() => null)) missing.push(entry);
     }
     if (!missing.length) return;
-    await chrome.storage.local.set({ iconAutoFetchAt: Date.now() });
-    const queue = missing.slice(0, 12);
+    // 缺图标时随机等 1–360 秒再取，避开打开标签页时的网络高峰；导入后立即取
+    if (!iconsRefresh) {
+      const gap = autoIconsEvery === 'hour' ? 3600000 : autoIconsEvery === 'day' ? 86400000 : 0;
+      if (gap && Date.now() - (iconAutoFetchAt ?? 0) < gap) return;
+      await chrome.storage.local.set({ iconAutoFetchAt: Date.now() });
+      await new Promise(resolve => setTimeout(resolve, 1000 + Math.random() * 359000));
+    }
+    const queue = [...missing];
     const worker = async () => {
       while (queue.length) {
         const entry = queue.shift();
@@ -538,7 +712,25 @@ async function ensureIcons() {
   }
 }
 
+function settleTile(id, point) {
+  if (!point || document.documentElement.classList.contains('calm-motion')
+    || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  const tile = grid.querySelector(`[data-tile="${CSS.escape(id)}"]`);
+  const icon = tile?.querySelector('.icon');
+  if (!icon) return;
+  const box = icon.getBoundingClientRect();
+  const x = point.x - (box.left + box.width / 2);
+  const y = point.y - (box.top + box.height / 2);
+  icon.animate?.(
+    [{ transform: `translate(${x}px, ${y}px) scale(.92)`, opacity: .4 }, { transform: 'none', opacity: 1 }],
+    { duration: 340, easing: 'cubic-bezier(.2, .8, .3, 1)' }
+  );
+}
+
 bindDrag(grid, {
+  locked: () => prefs.lockLayout,
+  folderOf: id => entries.find(entry => entry.id === id)?.folderId ?? null,
+  settle: settleTile,
   canGroup(sourceId, targetId) {
     const source = entries.find(entry => entry.id === sourceId);
     const target = entries.find(entry => entry.id === targetId);
@@ -547,13 +739,57 @@ bindDrag(grid, {
   move,
   group: (source, target) => changeEntries(list => groupIcons(list, source, target)),
   folderExit: byId('folder-backdrop'),
-  async moveOut(id) {
+  refresh: renderGrid,
+  isInFolder: () => Boolean(folderId),
+  shouldExitFolder(x, y) {
+    if (!folderId) return false;
+    const pad = 14;
+    const inside = rect => x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad;
+    return !inside(byId('folder-shell').getBoundingClientRect()) && !inside(byId('folder-bar').getBoundingClientRect());
+  },
+  exitFolder() {
+    if (!folderId) return false;
+    const finish = () => {
+      folderId = undefined;
+      currentPage = rootPage;
+      renderGrid();
+      return true;
+    };
+    if (document.documentElement.classList.contains('calm-motion')
+      || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return Promise.resolve(finish());
+    }
+    launch.classList.add('folder-closing');
+    byId('folder-backdrop').classList.add('backdrop-leaving');
+    return new Promise(resolve => {
+      setTimeout(() => {
+        launch.classList.remove('folder-closing');
+        byId('folder-backdrop').classList.remove('backdrop-leaving');
+        resolve(finish());
+      }, 260);
+    });
+  },
+  isFolder: id => entries.some(entry => entry.id === id && entry.folder),
+  moveOutRelative: (id, target, after) => changeEntries(list => moveOutRelativeToList(list, id, target, after)),
+  moveOutInto: (id, folder) => changeEntries(list => moveOutIntoList(list, id, folder)),
+  moveOutToEnd: id => changeEntries(list => moveOutToEndList(list, id)),
+  crossPage,
+  pageSize: () => pageSize,
+  flipPage(direction) {
+    const before = currentPage;
+    turnPage(direction);
+    return currentPage !== before;
+  },
+  async moveOut(id, point) {
     const parent = folderId;
+    const entry = entries.find(item => item.id === id);
+    if (entry?.url) await cacheIcons([entry]);
     await changeEntries(list => moveOutOfFolder(list, id, parent));
-    const index = entries.filter(entry => !entry.folderId).findIndex(entry => entry.id === id);
+    const index = entries.filter(item => !item.folderId).findIndex(item => item.id === id);
     if (index >= 0) rootPage = Math.floor(index / pageSize);
     openFolder();
     grid.querySelector(`[data-tile="${CSS.escape(id)}"]`)?.focus();
+    settleTile(id, point);
   },
   onError: () => { launchStatus.textContent = '图标位置未保存，请重试。'; }
 });
@@ -574,8 +810,30 @@ chrome.storage.onChanged.addListener((changes, area) => {
     rebuildEngines();
     renderSearchEngine();
   }
+  if (changes.iconsRefresh?.newValue) ensureIcons();
+  if (changes.iconsResetAt) {
+    resetIconURLs();
+    renderGrid();
+  }
+  const prefKeys = Object.keys(DEFAULT_PREFS);
+  if (prefKeys.some(key => changes[key])) {
+    chrome.storage.local.get(prefKeys).then(values => {
+      prefs = readPrefs(values);
+      applyPrefs(prefs);
+      if (changes.showDots || changes.iconTarget) renderGrid();
+      const nextSize = pageSizeFor(prefs);
+      if (nextSize !== pageSize) {
+        pageSize = nextSize;
+        currentPage = 0;
+        renderGrid();
+      }
+    });
+  }
 });
-Promise.all([readEntries(), chrome.storage.local.get(['showNames', 'searchEngine', 'customEngines'])]).then(([stored, saved]) => {
+Promise.all([readEntries(), chrome.storage.local.get(['showNames', 'searchEngine', 'customEngines', ...Object.keys(DEFAULT_PREFS)])]).then(([stored, saved]) => {
+  prefs = readPrefs(saved);
+  applyPrefs(prefs);
+  pageSize = pageSizeFor(prefs);
   applyNames(saved.showNames);
   customEngines = Array.isArray(saved.customEngines) ? saved.customEngines : [];
   rebuildEngines();
@@ -583,6 +841,7 @@ Promise.all([readEntries(), chrome.storage.local.get(['showNames', 'searchEngine
   renderSearchEngine();
   const cleaned = collapseSmallFolders(stored);
   showEntries(cleaned);
+  if (prefs.focusSearch && !prefs.hideSearch) searchInput.focus();
   if (cleaned !== stored) changeEntries(list => list).catch(() => {
     launchStatus.textContent = '文件夹整理未保存，请重新打开新标签页。';
   });

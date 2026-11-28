@@ -60,4 +60,4 @@ function includesOrigin(list, origin) {
   return list.some(entry => entry.url && new URL(entry.url).origin === origin);
 }
 
-export { assetStore, gear, includesOrigin, readEntries };
+export { assetStore, gear, includesOrigin, readEntries, seedEntries };

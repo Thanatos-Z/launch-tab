@@ -1,5 +1,6 @@
 import { askAction } from '../dialog.js';
-import { assetStore, gear } from '../storage.js';
+import { iconChanges } from '../icons.js';
+import { assetStore, gear, seedEntries } from '../storage.js';
 
 const maxFileSize = 40 * 1024 * 1024;
 
@@ -13,13 +14,13 @@ function toDataURL(blob) {
 }
 
 async function readAssets() {
-  return assetStore('readonly', store => new Promise((resolve, reject) => {
-    const assets = {};
+  const assets = {};
+  await assetStore('readonly', store => new Promise((resolve, reject) => {
     const request = store.openCursor();
     request.onsuccess = () => {
       const cursor = request.result;
       if (!cursor) {
-        resolve(assets);
+        resolve();
         return;
       }
       assets[cursor.key] = cursor.value;
@@ -27,10 +28,11 @@ async function readAssets() {
     };
     request.onerror = () => reject(request.error);
   }));
+  return assets;
 }
 
 async function exportBackup() {
-  const { entries, showNames } = await chrome.storage.local.get(['entries', 'showNames']);
+  const { entries, showNames, nameHover } = await chrome.storage.local.get(['entries', 'showNames', 'nameHover']);
   const assets = await readAssets();
   const encoded = {};
   for (const [key, blob] of Object.entries(assets)) {
@@ -42,6 +44,7 @@ async function exportBackup() {
     exportedAt: new Date().toISOString(),
     entries: entries ?? [gear],
     showNames: showNames === true,
+    nameHover: nameHover === true,
     assets: encoded
   };
   const url = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: 'application/json' }));
@@ -114,7 +117,7 @@ async function importBackup(text) {
     destructive: true
   });
   if (!confirmed) return;
-  await chrome.storage.local.set({ entries, showNames: payload.showNames === true });
+  await chrome.storage.local.set({ entries, showNames: payload.showNames === true, nameHover: payload.nameHover === true, iconsRefresh: true });
   await assetStore('readwrite', store => {
     store.clear();
     for (const [key, blob] of decoded) store.put(blob, key);
@@ -131,8 +134,30 @@ export function bindBackupControls() {
     try {
       const count = await exportBackup();
       status.textContent = `备份已导出，包含 ${count} 个本地图片。`;
+    } catch (error) {
+      status.textContent = `导出失败：${error?.message || error}`;
+    }
+  };
+  const dataStatus = byId('data-status');
+  byId('clear-icons').onclick = async () => {
+    if (!await askAction({ title: '清空图标缓存？', message: '网址会保留，图标下次按需重新获取。', accept: '清空缓存', destructive: true })) return;
+    try {
+      await assetStore('readwrite', store => store.clear());
+      iconChanges.postMessage('reset');
+      await chrome.storage.local.set({ iconsResetAt: Date.now() });
+      dataStatus.textContent = '图标缓存已清空。';
     } catch {
-      status.textContent = '导出失败，请重试。';
+      dataStatus.textContent = '清空失败，请重试。';
+    }
+  };
+  byId('reset-sites').onclick = async () => {
+    if (!await askAction({ title: '恢复默认网站？', message: '当前入口和文件夹会被内置网站替换。', accept: '恢复默认', destructive: true })) return;
+    try {
+      const seeded = await seedEntries();
+      await chrome.storage.local.set({ entries: seeded.length ? [...seeded, gear] : [gear], iconsRefresh: true });
+      dataStatus.textContent = '已恢复默认网站。';
+    } catch {
+      dataStatus.textContent = '恢复失败，请重试。';
     }
   };
   input.onchange = async () => {

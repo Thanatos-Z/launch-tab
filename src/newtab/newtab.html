@@ -20,14 +20,12 @@
       </form>
       <div id="folder-backdrop" hidden></div>
       <div id="folder-bar" hidden>
-        <h1><button id="folder-name" class="folder-title" type="button" title="重命名文件夹"></button></h1>
+        <h1><input id="folder-name" class="folder-title" type="text" maxlength="120" aria-label="文件夹名称" title="直接输入新名称"></h1>
       </div>
       <div id="folder-shell">
         <ul id="grid" aria-label="快捷入口"></ul>
         <nav id="pagination" aria-label="启动台分页" hidden>
-          <button id="previous-page" type="button" aria-label="上一页"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#chevron-left"/></svg></button>
-          <span id="page-number" aria-live="polite"></span>
-          <button id="next-page" type="button" aria-label="下一页"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#chevron-right"/></svg></button>
+          <div id="page-dots"></div>
         </nav>
         <p id="empty" hidden>在空白处双指点按或右键，选择「添加图标」。键盘可按 Shift + F10。</p>
       </div>

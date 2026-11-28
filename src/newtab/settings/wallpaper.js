@@ -11,11 +11,12 @@ let syncControls = () => {};
 
 function applyWallpaper(value = {}) {
   savedWallpaper = value;
-  const { color, blur = 0, image } = value;
+  const { color, blur = 0, image, fit = 'cover' } = value;
   syncControls(value);
   if (color) document.body.style.setProperty('--wallpaper-color', color);
   else document.body.style.removeProperty('--wallpaper-color');
   document.body.style.setProperty('--wallpaper-blur', `${blur}px`);
+  wallpaperImage.style.objectFit = fit === 'contain' ? 'contain' : 'cover';
   const oldURL = wallpaperURL;
   wallpaperURL = image ? URL.createObjectURL(image) : undefined;
   if (wallpaperURL) wallpaperImage.src = wallpaperURL;
@@ -87,17 +88,21 @@ export function bindWallpaperControls() {
   const backgroundBlur = byId('background-blur');
   const backgroundFile = byId('background-file');
   const removeBackground = byId('remove-background');
-  syncControls = ({ color, blur = 0, image }) => {
-    backgroundColor.value = color ?? '#070a0b';
+  const backgroundFit = byId('wallpaper-fit');
+  syncControls = ({ color, blur = 0, image, fit = 'cover' }) => {
+    backgroundColor.value = color ?? '#0e0818';
     backgroundBlur.value = blur;
     byId('blur-value').value = blur;
     backgroundBlur.disabled = !image;
+    backgroundFit.value = fit === 'contain' ? 'contain' : 'cover';
+    backgroundFit.disabled = !image;
     removeBackground.hidden = !image;
   };
   syncControls(savedWallpaper);
   backgroundColor.onchange = () => updateWallpaper(() => ({ color: backgroundColor.value }));
   backgroundBlur.oninput = () => { byId('blur-value').value = backgroundBlur.value; };
   backgroundBlur.onchange = () => updateWallpaper(() => ({ blur: backgroundBlur.valueAsNumber }));
+  backgroundFit.onchange = () => updateWallpaper(() => ({ fit: backgroundFit.value }));
   backgroundFile.onchange = () => {
     const file = backgroundFile.files[0];
     backgroundFile.value = '';

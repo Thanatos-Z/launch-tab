@@ -1,10 +1,12 @@
 <dialog id="editor-dialog" aria-labelledby="editor-heading">
     <header><h1 id="editor-heading">添加图标</h1></header>
     <form id="editor" novalidate>
-        <label>网址<input id="address" type="text" inputmode="url" placeholder="example.com" maxlength="4096" required></label>
-        <label>名称 <small>选填</small><input id="name" maxlength="120" placeholder="默认使用域名"></label>
-        <button id="cancel" type="button">取消</button>
-        <button id="save" class="primary" type="submit">添加网站</button>
+        <label><span>网址</span><input id="address" type="text" inputmode="url" placeholder="example.com" maxlength="4096" required></label>
+        <label><span>名称 <small>选填</small></span><input id="name" maxlength="120" placeholder="默认使用域名"></label>
+        <div class="editor-buttons">
+          <button id="cancel" type="button">取消</button>
+          <button id="save" class="primary" type="submit">添加网站</button>
+        </div>
       </form>
       <p id="editor-status" role="status"></p>
   </dialog>

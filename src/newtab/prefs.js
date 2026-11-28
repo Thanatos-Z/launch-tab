@@ -1,0 +1,74 @@
+export const DEFAULT_PREFS = {
+  theme: 'dark',
+  fontScale: 'default',
+  gridCols: 7,
+  gridRows: 4,
+  iconSize: 'standard',
+  iconRadius: 'rounded',
+  iconTarget: 'current',
+  gridGap: 'tight',
+  searchWidth: 'standard',
+  hideSearch: false,
+  searchTarget: 'current',
+  focusSearch: false,
+  showDots: true,
+  lockLayout: false,
+  nameHover: false,
+  iconService: true,
+  calmMotion: false
+};
+
+const options = {
+  theme: ['dark', 'light', 'system'],
+  fontScale: ['small', 'default', 'large'],
+  iconSize: ['compact', 'standard', 'large'],
+  iconRadius: ['square', 'rounded', 'circle'],
+  iconTarget: ['current', 'newtab'],
+  gridGap: ['tight', 'normal', 'roomy'],
+  searchWidth: ['narrow', 'standard', 'wide'],
+  searchTarget: ['current', 'newtab']
+};
+
+const ranges = {
+  gridCols: [5, 8],
+  gridRows: [3, 5]
+};
+
+export function readPrefs(saved = {}) {
+  const prefs = { ...DEFAULT_PREFS };
+  for (const [key, values] of Object.entries(options)) {
+    if (values.includes(saved[key])) prefs[key] = saved[key];
+  }
+  for (const [key, [min, max]] of Object.entries(ranges)) {
+    const value = Number(saved[key]);
+    if (Number.isInteger(value)) prefs[key] = Math.min(max, Math.max(min, value));
+  }
+  prefs.hideSearch = saved.hideSearch === true;
+  prefs.calmMotion = saved.calmMotion === true;
+  prefs.nameHover = saved.nameHover === true;
+  prefs.focusSearch = saved.focusSearch === true;
+  prefs.lockLayout = saved.lockLayout === true;
+  prefs.showDots = saved.showDots !== false;
+  prefs.iconService = saved.iconService !== false;
+  return prefs;
+}
+
+export function pageSizeFor(prefs) {
+  return prefs.gridCols * prefs.gridRows;
+}
+
+export function applyPrefs(prefs) {
+  const root = document.documentElement;
+  const systemLight = window.matchMedia?.('(prefers-color-scheme: light)').matches;
+  root.dataset.theme = prefs.theme === 'system' ? (systemLight ? 'light' : 'dark') : prefs.theme;
+  root.dataset.font = prefs.fontScale;
+  root.dataset.icon = prefs.iconSize;
+  root.dataset.radius = prefs.iconRadius;
+  root.dataset.gap = prefs.gridGap;
+  root.dataset.searchWidth = prefs.searchWidth;
+  root.dataset.nameHover = String(prefs.nameHover);
+  root.dataset.hideSearch = String(prefs.hideSearch);
+  root.classList.toggle('calm-motion', prefs.calmMotion);
+  root.style.setProperty('--grid-cols', prefs.gridCols);
+  root.style.setProperty('--grid-rows', prefs.gridRows);
+}

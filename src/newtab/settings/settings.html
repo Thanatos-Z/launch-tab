@@ -4,6 +4,8 @@
       <h1 id="heading">设置</h1>
       <nav aria-label="设置分类">
         <button type="button" data-settings-panel="icon-settings" aria-controls="icon-settings" aria-pressed="true" autofocus><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#grid"/></svg>图标</button>
+        <button type="button" data-settings-panel="appearance-settings" aria-controls="appearance-settings" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#sun"/></svg>外观</button>
+        <button type="button" data-settings-panel="layout-settings" aria-controls="layout-settings" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#sliders"/></svg>布局</button>
         <button type="button" data-settings-panel="wallpaper-settings" aria-controls="wallpaper-settings" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#image"/></svg>背景</button>
         <button type="button" data-settings-panel="search-settings" aria-controls="search-settings" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#search"/></svg>搜索</button>
         <button type="button" data-settings-panel="backup-settings" aria-controls="backup-settings" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#archive"/></svg>备份</button>
@@ -14,15 +16,41 @@
       <section id="icon-settings" aria-labelledby="icons-heading">
         <h2 id="icons-heading">图标</h2>
         <div class="settings-group">
-          <label class="list-row"><span>显示图标名称</span><input id="show-names" type="checkbox" role="switch"></label>
+          <label class="list-row" for="name-display"><span>显示图标名称</span><select id="name-display"><option value="always">总是显示</option><option value="hover">悬停时显示</option><option value="never">不显示</option></select></label>
           <label class="list-row"><span>自动获取缺失图标</span><input id="auto-icons" type="checkbox" role="switch"></label>
+          <label class="list-row"><span>自动取图频率</span><select id="auto-icons-every"><option value="tab">每次打开</option><option value="hour">每小时最多一次</option><option value="day">每天最多一次</option></select></label>
+          <label class="list-row"><span>图标缓存分辨率</span><select id="icon-quality"><option value="128">128 × 128</option><option value="256">256 × 256</option><option value="512">512 × 512</option></select></label>
+          <label class="list-row" for="icon-target"><span>点击图标</span><select id="icon-target"><option value="current">当前标签页打开</option><option value="newtab">新标签页打开</option></select></label>
+          <label class="list-row"><span>用 Google 图标服务兜底</span><input id="icon-service" type="checkbox" role="switch"></label>
         </div>
-        <p class="hint">名称默认隐藏，鼠标悬停在图标上仍可查看。自动取图默认关闭；开启后，已授权时会在后台补齐缺少图标的网站。</p>
+        <p class="hint">名称默认隐藏，鼠标悬停在图标上仍可查看。自动取图默认关闭；分辨率只影响之后获取的图标。站点没有图标时才向 Google 图标服务发送域名。</p>
+      </section>
+      <section id="appearance-settings" aria-labelledby="appearance-heading" hidden>
+        <h2 id="appearance-heading">外观</h2>
+        <div class="settings-group">
+          <label class="list-row" for="theme-select"><span>主题</span><select id="theme-select"><option value="dark">深色</option><option value="light">浅色</option><option value="system">跟随系统</option></select></label>
+          <label class="list-row" for="font-select"><span>字体大小</span><select id="font-select"><option value="small">小</option><option value="default">标准</option><option value="large">大</option></select></label>
+          <label class="list-row" for="icon-radius"><span>图标形状</span><select id="icon-radius"><option value="rounded">圆角</option><option value="square">方形</option><option value="circle">圆形</option></select></label>
+        </div>
+      </section>
+      <section id="layout-settings" aria-labelledby="layout-heading" hidden>
+        <h2 id="layout-heading">布局</h2>
+        <div class="settings-group">
+          <label class="list-row" for="grid-cols"><span>每页列数</span><select id="grid-cols"><option value="5">5 列</option><option value="6">6 列</option><option value="7">7 列</option><option value="8">8 列</option></select></label>
+          <label class="list-row" for="grid-rows"><span>每页行数</span><select id="grid-rows"><option value="3">3 行</option><option value="4">4 行</option><option value="5">5 行</option></select></label>
+          <label class="list-row" for="icon-size"><span>图标大小</span><select id="icon-size"><option value="compact">紧凑</option><option value="standard">标准</option><option value="large">大</option></select></label>
+          <label class="list-row" for="grid-gap"><span>图标间距</span><select id="grid-gap"><option value="tight">紧凑</option><option value="normal">标准</option><option value="roomy">宽松</option></select></label>
+          <label class="list-row"><span>减弱动画</span><input id="calm-motion" type="checkbox" role="switch"></label>
+          <label class="list-row"><span>显示分页圆点</span><input id="show-dots" type="checkbox" role="switch"></label>
+          <label class="list-row"><span>锁定布局</span><input id="lock-layout" type="checkbox" role="switch"></label>
+        </div>
+        <p class="hint">每页最多 40 个入口；改变行列数会控制分页数量。锁定后不能拖拽排序，图标菜单里的「前移 / 后移」仍可用。</p>
       </section>
       <section id="wallpaper-settings" aria-labelledby="wallpaper-heading" hidden>
         <h2 id="wallpaper-heading">背景</h2>
         <fieldset id="background-settings" class="settings-group" aria-labelledby="wallpaper-heading">
-          <label class="list-row" for="background-color"><span>背景颜色</span><input id="background-color" type="color" value="#070a0b"></label>
+          <label class="list-row" for="background-color"><span>背景颜色</span><input id="background-color" type="color" value="#0e0818"></label>
+          <label class="list-row" for="wallpaper-fit"><span>图片填充</span><select id="wallpaper-fit"><option value="cover">填满并裁切</option><option value="contain">完整显示</option></select></label>
           <label class="list-row" for="background-blur"><span>图片模糊 <output id="blur-value" for="background-blur">0</output></span><input id="background-blur" type="range" min="0" max="32" value="0" disabled></label>
           <div class="list-row">
             <label for="background-file">背景图片</label>
@@ -39,6 +67,10 @@
         <h2 id="search-heading">搜索</h2>
         <div class="settings-group">
           <label class="list-row" for="search-engine"><span>搜索引擎</span><select id="search-engine"></select></label>
+          <label class="list-row"><span>隐藏搜索框</span><input id="hide-search" type="checkbox" role="switch"></label>
+          <label class="list-row" for="search-target"><span>结果打开位置</span><select id="search-target"><option value="current">当前标签页</option><option value="newtab">新标签页</option></select></label>
+          <label class="list-row" for="search-width"><span>搜索框宽度</span><select id="search-width"><option value="narrow">窄</option><option value="standard">标准</option><option value="wide">宽</option></select></label>
+          <label class="list-row"><span>打开时聚焦搜索框</span><input id="focus-search" type="checkbox" role="switch"></label>
         </div>
         <form id="custom-engine-form" class="settings-group engine-form">
           <div class="list-row">
@@ -67,6 +99,17 @@
         </div>
         <p class="hint">移除扩展前先导出；恢复时用同一个扩展导入。现有数据会被备份内容替换。</p>
         <p id="backup-status" role="status"></p>
+        <div class="settings-group stack">
+          <div class="list-row">
+            <div class="row-copy"><strong>清空图标缓存</strong><small>保留网址，下次按需重新获取图标</small></div>
+            <button id="clear-icons" class="secondary" type="button">清空</button>
+          </div>
+          <div class="list-row">
+            <div class="row-copy"><strong>恢复默认网站</strong><small>用内置的七个网站替换当前入口</small></div>
+            <button id="reset-sites" class="secondary" type="button">恢复</button>
+          </div>
+        </div>
+        <p id="data-status" role="status"></p>
       </section>
       <p id="settings-status" role="status"></p>
     </div>

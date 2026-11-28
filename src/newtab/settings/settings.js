@@ -7,11 +7,34 @@ let ready;
 
 export function applyNames(value) {
   byId('launch').classList.toggle('show-names', value === true);
-  const control = byId('show-names');
-  if (control) control.checked = value === true;
 }
 
-function bindToggle(id, key, apply = () => {}) {
+function bindSelect(id, key, values, { fallback = values[0], cast = value => value } = {}) {
+  const control = byId(id);
+  let current = fallback;
+  const valid = value => values.map(String).includes(String(value)) ? cast(value) : fallback;
+  chrome.storage.local.get(key).then(saved => {
+    current = valid(saved[key]);
+    control.value = String(current);
+  }).catch(() => {});
+  control.onchange = async () => {
+    const previous = current;
+    const next = cast(control.value);
+    control.disabled = true;
+    byId('settings-status').textContent = '';
+    try {
+      await chrome.storage.local.set({ [key]: next });
+      current = next;
+    } catch {
+      control.value = String(previous);
+      byId('settings-status').textContent = '设置未保存，请重试。';
+    } finally {
+      control.disabled = false;
+    }
+  };
+}
+
+function bindToggle(id, key, apply = () => {}, fallback = false) {
   const control = byId(id);
   let value = false;
   const set = next => {
@@ -19,7 +42,7 @@ function bindToggle(id, key, apply = () => {}) {
     control.checked = value;
     apply(value);
   };
-  chrome.storage.local.get(key).then(saved => set(saved[key])).catch(() => {});
+  chrome.storage.local.get(key).then(saved => set(saved[key] === undefined ? fallback : saved[key])).catch(() => {});
   control.onchange = async () => {
     const next = control.checked;
     control.disabled = true;
@@ -36,8 +59,33 @@ function bindToggle(id, key, apply = () => {}) {
   };
 }
 
-const defaultEngines = [['google', 'Google'], ['bing', 'Bing'], ['duckduckgo', 'DuckDuckGo'], ['baidu', '百度']];
-let customEngines = [];
+const nameModes = ['always', 'hover', 'never'];
+
+function bindNameDisplay() {
+  const control = byId('name-display');
+  const status = byId('settings-status');
+  let current = 'never';
+  chrome.storage.local.get(['showNames', 'nameHover']).then(saved => {
+    current = saved.showNames === true ? 'always' : saved.nameHover === true ? 'hover' : 'never';
+    control.value = current;
+  }).catch(() => {});
+  control.onchange = async () => {
+    const next = nameModes.includes(control.value) ? control.value : 'never';
+    control.disabled = true;
+    status.textContent = '';
+    try {
+      await chrome.storage.local.set({ showNames: next === 'always', nameHover: next === 'hover' });
+      current = next;
+    } catch {
+      control.value = current;
+      status.textContent = '设置未保存，请重试。';
+    } finally {
+      control.disabled = false;
+    }
+  };
+}
+
+const defaultEngines = [['google', 'Google'], ['bing', 'Bing'], ['duckduckgo', 'DuckDuckGo'], ['baidu', '百度']];let customEngines = [];
 let selectedEngine = 'google';
 
 function usableTemplate(template) {
@@ -161,8 +209,26 @@ async function mount() {
       }
     };
   }
-  bindToggle('show-names', 'showNames', applyNames);
+  bindNameDisplay();
   bindToggle('auto-icons', 'autoIcons');
+  bindToggle('icon-service', 'iconService', () => {}, true);
+  bindToggle('hide-search', 'hideSearch');
+  bindToggle('calm-motion', 'calmMotion');
+  bindToggle('show-dots', 'showDots', () => {}, true);
+  bindToggle('lock-layout', 'lockLayout');
+  bindToggle('focus-search', 'focusSearch');
+  bindSelect('theme-select', 'theme', ['dark', 'light', 'system'], { fallback: 'dark' });
+  bindSelect('font-select', 'fontScale', ['small', 'default', 'large'], { fallback: 'default' });
+  bindSelect('icon-radius', 'iconRadius', ['square', 'rounded', 'circle'], { fallback: 'rounded' });
+  bindSelect('icon-target', 'iconTarget', ['current', 'newtab'], { fallback: 'current' });
+  bindSelect('grid-cols', 'gridCols', [5, 6, 7, 8], { fallback: 7, cast: Number });
+  bindSelect('grid-rows', 'gridRows', [3, 4, 5], { fallback: 4, cast: Number });
+  bindSelect('icon-size', 'iconSize', ['compact', 'standard', 'large'], { fallback: 'standard' });
+  bindSelect('grid-gap', 'gridGap', ['tight', 'normal', 'roomy'], { fallback: 'tight' });
+  bindSelect('search-width', 'searchWidth', ['narrow', 'standard', 'wide'], { fallback: 'standard' });
+  bindSelect('search-target', 'searchTarget', ['current', 'newtab'], { fallback: 'current' });
+  bindSelect('auto-icons-every', 'autoIconsEvery', ['tab', 'hour', 'day'], { fallback: 'tab' });
+  bindSelect('icon-quality', 'iconQuality', [128, 256, 512], { fallback: 256, cast: Number });
   bindSearchEngine();
   bindWallpaperControls();
   bindBackupControls();

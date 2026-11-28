@@ -1,5 +1,12 @@
-#editor-dialog { max-width: 520px; }
-#editor { display: flex; flex-wrap: wrap; gap: 8px; }
-#editor { align-items: end; }
-#editor label { display: grid; grid-template-columns: auto 1fr; gap: 4px; flex: 1 1 150px; }
-#editor input { grid-column: 1 / -1; width: 100%; }
+#editor-dialog { width: min(420px, calc(100% - 32px)); }
+#editor-dialog header { margin-bottom: 18px; }
+#editor-dialog h1 { font-size: 21px; }
+#editor { display: grid; gap: 16px; }
+#editor label { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+#editor label small { font-size: 12px; opacity: .7; }
+#editor input { width: 100%; min-height: 42px; padding: 10px 12px; }
+#editor input:focus { outline: none; border-color: var(--field-border-focus); box-shadow: 0 0 0 3px var(--overlay-1); }
+.editor-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.editor-buttons button { min-width: 88px; }
+#editor-status { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+#editor-status:empty { display: none; }

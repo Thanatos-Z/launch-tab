@@ -2,8 +2,20 @@ import { assetStore, includesOrigin, readEntries } from './storage.js';
 
 const limit = 256 * 1024;
 const iconByteLimit = 1024 * 1024;
-const targetIconSize = 256;
+let targetIconSize = 256;
 const iconChanges = new BroadcastChannel('launch-tab-icons');
+
+// 只对常见后台类子域名回退到主域，避免把 a.b.pages.dev 这类误判成主域
+const serviceHosts = new Set(['www', 'admin', 'store', 'console', 'my', 'app', 'account', 'accounts', 'mail', 'web', 'seller', 'platform', 'cloud', 'dash', 'player', 'shop', 'login']);
+
+function rootDomain(hostname) {
+  const parts = hostname.toLowerCase().split('.');
+  if (parts.length < 3 || !serviceHosts.has(parts[0])) return;
+  const rest = parts.slice(1);
+  const lastTwo = rest.slice(-2).join('.');
+  const root = /^(?:com|net|org|gov|edu|co)\.[a-z]{2}$/.test(lastTwo) ? rest.slice(-3).join('.') : lastTwo;
+  return root === hostname ? undefined : root;
+}
 
 function resource(url, deadline) {
   return fetch(url, {
@@ -110,7 +122,7 @@ async function manifestIcons(address, deadline) {
     .map(icon => ({ url: assetURL(icon.src, page, true), sizes: icon.sizes, type: icon.type })));
 }
 
-async function downloadIcon(entryURL) {
+async function downloadIcon(entryURL, allowService = true) {
   const page = new URL(entryURL);
   page.search = '';
   page.hash = '';
@@ -149,6 +161,30 @@ async function downloadIcon(entryURL) {
     await tryIcons([...origins].flatMap(origin => [
       `${origin}/favicon.png`, `${origin}/apple-touch-icon.png`, `${origin}/apple-touch-icon-precomposed.png`
     ]));
+  }
+  // 站点自己拿不到时（如 AWS WAF 拦截、要求登录）用图标服务兜底，只发送域名
+  if (allowService && (!best?.quality || best.quality < targetIconSize)) {
+    const service = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(page.hostname)}&sz=${targetIconSize}`;
+    try {
+      const candidate = await downloadIconAt(service, AbortSignal.timeout(6000), best?.quality ?? 0);
+      if (candidate) best = candidate;
+    } catch {
+      // 服务也不可用时保留已拿到的图标或首字兜底
+    }
+  }
+  // 管理后台这类子域名往往没有图标，退回主域名再试
+  if (!best?.quality || best.quality < targetIconSize) {
+    const root = rootDomain(page.hostname);
+    const addresses = root ? [`https://www.${root}/favicon.ico`] : [];
+    if (root && allowService) addresses.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(root)}&sz=${targetIconSize}`);
+    for (const address of addresses) {
+      try {
+        const candidate = await downloadIconAt(address, AbortSignal.timeout(6000), best?.quality ?? 0);
+        if (candidate) { best = candidate; break; }
+      } catch {
+        continue;
+      }
+    }
   }
   if (best) return best.blob;
   throw new Error('网站没有提供可读取的图标。');
@@ -223,12 +259,15 @@ async function hasIconAccess() {
 
 async function fetchIcon(entry, { access = requestIconAccess(), reuseCached = false, onStatus, onSaved }) {
   const url = new URL(entry.url);
+  const { iconQuality, iconService } = await chrome.storage.local.get(['iconQuality', 'iconService']);
+  const quality = Number(iconQuality);
+  if ([128, 256, 512].includes(quality)) targetIconSize = quality;
   if (!await access) throw new Error('未授权图标访问，仍可正常打开网站。');
   if (reuseCached && await assetStore('readonly', store => store.get(url.origin))) return;
   onStatus(`正在获取 ${entry.name} 的图标…`);
   let icon;
   try {
-    icon = await downloadIcon(url);
+    icon = await downloadIcon(url, iconService !== false);
   } catch {
     throw new Error('未能获取图标。启动台会保留旧图标，或显示名称首字。');
   }
