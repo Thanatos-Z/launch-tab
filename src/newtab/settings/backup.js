@@ -13,6 +13,14 @@ function toDataURL(blob) {
   });
 }
 
+async function mapBatched(items, batchSize, fn) {
+  const results = [];
+  for (let i = 0; i < items.length; i += batchSize) {
+    results.push(...await Promise.all(items.slice(i, i + batchSize).map(fn)));
+  }
+  return results;
+}
+
 async function readAssets() {
   const assets = {};
   await assetStore('readonly', store => new Promise((resolve, reject) => {
@@ -23,7 +31,7 @@ async function readAssets() {
         resolve();
         return;
       }
-      assets[cursor.key] = cursor.value;
+      if (cursor.value instanceof Blob) assets[cursor.key] = cursor.value;
       cursor.continue();
     };
     request.onerror = () => reject(request.error);
@@ -34,10 +42,11 @@ async function readAssets() {
 async function exportBackup() {
   const { entries, showNames, nameHover } = await chrome.storage.local.get(['entries', 'showNames', 'nameHover']);
   const assets = await readAssets();
-  const encoded = {};
-  for (const [key, blob] of Object.entries(assets)) {
-    if (blob instanceof Blob) encoded[key] = await toDataURL(blob);
-  }
+  const encoded = Object.fromEntries(await mapBatched(
+    Object.entries(assets),
+    8,
+    async ([key, blob]) => [key, await toDataURL(blob)]
+  ));
   const backup = {
     app: 'launch-tab',
     version: 1,
@@ -102,14 +111,15 @@ async function importBackup(text) {
   }
   const entries = cleanEntries(payload.entries);
   const assets = payload.assets && typeof payload.assets === 'object' ? payload.assets : {};
-  const decoded = [];
+  const items = [];
   let total = 0;
   for (const [key, value] of Object.entries(assets)) {
     if (typeof value !== 'string' || !value.startsWith('data:image/')) continue;
     total += value.length;
     if (total > maxFileSize) throw new Error('备份中的图片总大小超过 40 MB。');
-    decoded.push([key, await (await fetch(value)).blob()]);
+    items.push([key, value]);
   }
+  const decoded = await mapBatched(items, 8, async ([key, value]) => [key, await (await fetch(value)).blob()]);
   const confirmed = await askAction({
     title: '导入备份？',
     message: `将用 ${entries.length - 1} 个入口和 ${decoded.length} 个图片覆盖当前启动台，现有数据会被替换。`,

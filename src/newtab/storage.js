@@ -1,7 +1,7 @@
 const gear = { id: 'settings', name: '设置' };
 let database;
 
-function assetStore(mode, run) {
+function openDB() {
   database ??= new Promise((resolve, reject) => {
     const request = indexedDB.open('launch-tab', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('icons');
@@ -11,12 +11,50 @@ function assetStore(mode, run) {
     database = undefined;
     throw error;
   });
-  return database.then(db => new Promise((resolve, reject) => {
+  return database;
+}
+
+function assetStore(mode, run) {
+  return openDB().then(db => new Promise((resolve, reject) => {
     const transaction = db.transaction('icons', mode);
     const request = run(transaction.objectStore('icons'));
-    transaction.oncomplete = () => resolve(request.result);
+    transaction.oncomplete = () => resolve(request?.result);
     transaction.onabort = () => reject(transaction.error);
+    transaction.onerror = () => reject(transaction.error);
   }));
+}
+
+async function getAssets(keys) {
+  const unique = [...new Set(keys)];
+  const result = new Map();
+  if (!unique.length) return result;
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('icons', 'readonly');
+    const store = transaction.objectStore('icons');
+    for (const key of unique) {
+      const request = store.get(key);
+      request.onsuccess = () => {
+        if (request.result !== undefined && request.result !== null) {
+          result.set(key, request.result);
+        }
+      };
+    }
+    transaction.oncomplete = () => resolve(result);
+    transaction.onabort = () => reject(transaction.error);
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+async function getAssetKeys() {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('icons', 'readonly');
+    const request = transaction.objectStore('icons').getAllKeys();
+    transaction.oncomplete = () => resolve(new Set(request.result));
+    transaction.onabort = () => reject(transaction.error);
+    transaction.onerror = () => reject(transaction.error);
+  });
 }
 
 async function seedEntries() {
@@ -60,4 +98,4 @@ function includesOrigin(list, origin) {
   return list.some(entry => entry.url && new URL(entry.url).origin === origin);
 }
 
-export { assetStore, gear, includesOrigin, readEntries, seedEntries };
+export { assetStore, gear, getAssetKeys, getAssets, includesOrigin, readEntries, seedEntries };

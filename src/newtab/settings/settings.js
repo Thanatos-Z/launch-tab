@@ -5,18 +5,11 @@ import { bindWallpaperControls } from './wallpaper.js';
 const byId = id => document.getElementById(id);
 let ready;
 
-export function applyNames(value) {
-  byId('launch').classList.toggle('show-names', value === true);
-}
-
-function bindSelect(id, key, values, { fallback = values[0], cast = value => value } = {}) {
+function bindSelect(id, key, values, saved, { fallback = values[0], cast = value => value } = {}) {
   const control = byId(id);
-  let current = fallback;
   const valid = value => values.map(String).includes(String(value)) ? cast(value) : fallback;
-  chrome.storage.local.get(key).then(saved => {
-    current = valid(saved[key]);
-    control.value = String(current);
-  }).catch(() => {});
+  let current = valid(saved[key]);
+  control.value = String(current);
   control.onchange = async () => {
     const previous = current;
     const next = cast(control.value);
@@ -34,7 +27,7 @@ function bindSelect(id, key, values, { fallback = values[0], cast = value => val
   };
 }
 
-function bindToggle(id, key, apply = () => {}, fallback = false) {
+function bindToggle(id, key, saved, apply = () => {}, fallback = false) {
   const control = byId(id);
   let value = false;
   const set = next => {
@@ -42,7 +35,7 @@ function bindToggle(id, key, apply = () => {}, fallback = false) {
     control.checked = value;
     apply(value);
   };
-  chrome.storage.local.get(key).then(saved => set(saved[key] === undefined ? fallback : saved[key])).catch(() => {});
+  set(saved[key] === undefined ? fallback : saved[key]);
   control.onchange = async () => {
     const next = control.checked;
     control.disabled = true;
@@ -61,14 +54,11 @@ function bindToggle(id, key, apply = () => {}, fallback = false) {
 
 const nameModes = ['always', 'hover', 'never'];
 
-function bindNameDisplay() {
+function bindNameDisplay(saved) {
   const control = byId('name-display');
   const status = byId('settings-status');
-  let current = 'never';
-  chrome.storage.local.get(['showNames', 'nameHover']).then(saved => {
-    current = saved.showNames === true ? 'always' : saved.nameHover === true ? 'hover' : 'never';
-    control.value = current;
-  }).catch(() => {});
+  let current = saved.showNames === true ? 'always' : saved.nameHover === true ? 'hover' : 'never';
+  control.value = current;
   control.onchange = async () => {
     const next = nameModes.includes(control.value) ? control.value : 'never';
     control.disabled = true;
@@ -143,18 +133,16 @@ async function removeCustomEngine(id) {
   }
 }
 
-function bindSearchEngine() {
+function bindSearchEngine(saved) {
   const select = byId('search-engine');
   const form = byId('custom-engine-form');
   const nameInput = byId('engine-name');
   const urlInput = byId('engine-url');
   const status = byId('settings-status');
-  chrome.storage.local.get(['searchEngine', 'customEngines']).then(saved => {
-    customEngines = (Array.isArray(saved.customEngines) ? saved.customEngines : [])
-      .filter(engine => engine && typeof engine.id === 'string' && typeof engine.name === 'string' && usableTemplate(engine.template));
-    selectedEngine = typeof saved.searchEngine === 'string' ? saved.searchEngine : 'google';
-    renderEngineSettings();
-  }).catch(() => {});
+  customEngines = (Array.isArray(saved.customEngines) ? saved.customEngines : [])
+    .filter(engine => engine && typeof engine.id === 'string' && typeof engine.name === 'string' && usableTemplate(engine.template));
+  selectedEngine = typeof saved.searchEngine === 'string' ? saved.searchEngine : 'google';
+  renderEngineSettings();
   select.onchange = async () => {
     const previous = selectedEngine;
     selectedEngine = select.value;
@@ -197,8 +185,19 @@ function bindSearchEngine() {
   };
 }
 
+const settingKeys = [
+  'showNames', 'nameHover',
+  'autoIcons', 'iconService', 'hideSearch', 'calmMotion', 'showDots', 'lockLayout', 'focusSearch',
+  'theme', 'fontScale', 'iconRadius', 'iconTarget', 'gridCols', 'gridRows',
+  'iconSize', 'gridGap', 'searchWidth', 'searchTarget', 'autoIconsEvery', 'iconQuality',
+  'searchEngine', 'customEngines'
+];
+
 async function mount() {
-  const dialog = await loadDialog(import.meta.url, 'settings');
+  const [dialog, saved] = await Promise.all([
+    loadDialog(import.meta.url, 'settings'),
+    chrome.storage.local.get(settingKeys).catch(() => ({}))
+  ]);
   const categories = [...dialog.querySelectorAll('[data-settings-panel]')];
   for (const category of categories) {
     category.onclick = () => {
@@ -209,27 +208,27 @@ async function mount() {
       }
     };
   }
-  bindNameDisplay();
-  bindToggle('auto-icons', 'autoIcons');
-  bindToggle('icon-service', 'iconService', () => {}, true);
-  bindToggle('hide-search', 'hideSearch');
-  bindToggle('calm-motion', 'calmMotion');
-  bindToggle('show-dots', 'showDots', () => {}, true);
-  bindToggle('lock-layout', 'lockLayout');
-  bindToggle('focus-search', 'focusSearch');
-  bindSelect('theme-select', 'theme', ['dark', 'light', 'system'], { fallback: 'dark' });
-  bindSelect('font-select', 'fontScale', ['small', 'default', 'large'], { fallback: 'default' });
-  bindSelect('icon-radius', 'iconRadius', ['square', 'rounded', 'circle'], { fallback: 'rounded' });
-  bindSelect('icon-target', 'iconTarget', ['current', 'newtab'], { fallback: 'current' });
-  bindSelect('grid-cols', 'gridCols', [5, 6, 7, 8], { fallback: 7, cast: Number });
-  bindSelect('grid-rows', 'gridRows', [3, 4, 5], { fallback: 4, cast: Number });
-  bindSelect('icon-size', 'iconSize', ['compact', 'standard', 'large'], { fallback: 'standard' });
-  bindSelect('grid-gap', 'gridGap', ['tight', 'normal', 'roomy'], { fallback: 'tight' });
-  bindSelect('search-width', 'searchWidth', ['narrow', 'standard', 'wide'], { fallback: 'standard' });
-  bindSelect('search-target', 'searchTarget', ['current', 'newtab'], { fallback: 'current' });
-  bindSelect('auto-icons-every', 'autoIconsEvery', ['tab', 'hour', 'day'], { fallback: 'tab' });
-  bindSelect('icon-quality', 'iconQuality', [128, 256, 512], { fallback: 256, cast: Number });
-  bindSearchEngine();
+  bindNameDisplay(saved);
+  bindToggle('auto-icons', 'autoIcons', saved);
+  bindToggle('icon-service', 'iconService', saved, () => {}, true);
+  bindToggle('hide-search', 'hideSearch', saved);
+  bindToggle('calm-motion', 'calmMotion', saved);
+  bindToggle('show-dots', 'showDots', saved, () => {}, true);
+  bindToggle('lock-layout', 'lockLayout', saved);
+  bindToggle('focus-search', 'focusSearch', saved);
+  bindSelect('theme-select', 'theme', ['dark', 'light', 'system'], saved, { fallback: 'dark' });
+  bindSelect('font-select', 'fontScale', ['small', 'default', 'large'], saved, { fallback: 'default' });
+  bindSelect('icon-radius', 'iconRadius', ['square', 'rounded', 'circle'], saved, { fallback: 'rounded' });
+  bindSelect('icon-target', 'iconTarget', ['current', 'newtab'], saved, { fallback: 'current' });
+  bindSelect('grid-cols', 'gridCols', [5, 6, 7, 8], saved, { fallback: 7, cast: Number });
+  bindSelect('grid-rows', 'gridRows', [3, 4, 5], saved, { fallback: 4, cast: Number });
+  bindSelect('icon-size', 'iconSize', ['compact', 'standard', 'large'], saved, { fallback: 'standard' });
+  bindSelect('grid-gap', 'gridGap', ['tight', 'normal', 'roomy'], saved, { fallback: 'tight' });
+  bindSelect('search-width', 'searchWidth', ['narrow', 'standard', 'wide'], saved, { fallback: 'standard' });
+  bindSelect('search-target', 'searchTarget', ['current', 'newtab'], saved, { fallback: 'current' });
+  bindSelect('auto-icons-every', 'autoIconsEvery', ['tab', 'hour', 'day'], saved, { fallback: 'tab' });
+  bindSelect('icon-quality', 'iconQuality', [128, 256, 512], saved, { fallback: 256, cast: Number });
+  bindSearchEngine(saved);
   bindWallpaperControls();
   bindBackupControls();
   return dialog;

@@ -57,6 +57,10 @@ export function pageSizeFor(prefs) {
   return prefs.gridCols * prefs.gridRows;
 }
 
+export function applyNames(value) {
+  document.getElementById('launch')?.classList.toggle('show-names', value === true);
+}
+
 export function applyPrefs(prefs) {
   const root = document.documentElement;
   const systemLight = window.matchMedia?.('(prefers-color-scheme: light)').matches;

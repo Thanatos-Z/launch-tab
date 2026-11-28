@@ -133,7 +133,8 @@ html[data-search-width="wide"] { --search-width: 720px; }
 body { margin: 0; min-height: 100vh; overscroll-behavior-x: none; background: var(--wallpaper-color, var(--page-backdrop)); }
 body::before {
   content: ""; position: fixed; inset: 0; pointer-events: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-image: url("../../assets/noise.png");
+  background-repeat: repeat;
   opacity: .04;
 }
 main { position: relative; }
@@ -231,7 +232,7 @@ body.dragging-icon { cursor: grabbing; user-select: none; }
   .tile > .icon:hover { filter: brightness(1.08); transform: scale(1.025); }
 }
 .tile > .icon:active { filter: brightness(.96); transform: scale(.97); }
-.tile[data-drop="into"] > .icon { outline: 2px solid var(--accent); animation: into-pulse 700ms ease-in-out infinite alternate; }
+.tile[data-drop="into"] > .icon { outline: 2px solid var(--accent); animation: into-pulse 420ms ease-in-out infinite alternate; }
 .tile.dragging > .icon { opacity: .35; filter: saturate(.5); transform: scale(.86); }
 .tile.dragging .tile-name { opacity: .4; }
 @keyframes into-pulse { from { outline-offset: 2px; } to { outline-offset: 6px; } }

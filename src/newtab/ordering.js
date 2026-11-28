@@ -9,13 +9,14 @@ function reorderIcons(list, id, target, after) {
 function groupIcons(list, sourceId, targetId) {
   const source = list.find(entry => entry.id === sourceId);
   const target = list.find(entry => entry.id === targetId);
-  if (!source?.url || source.folderId || !target || target.folderId || source === target || !(target.url || target.folder)) {
+  if (!source?.url || !target || target.folderId || source === target || !(target.url || target.folder)) {
     throw new Error('图标位置已变化，请重试。');
   }
-  if (target.folder) return list.map(entry => entry === source ? { ...source, folderId: target.id } : entry);
+  const cleanSource = withoutFolder(source);
+  if (target.folder) return list.map(entry => entry === source ? { ...cleanSource, folderId: target.id } : entry);
   const folder = { id: crypto.randomUUID(), name: '新建文件夹', folder: true };
   return list.filter(entry => entry !== source).flatMap(entry => entry === target
-    ? [folder, { ...target, folderId: folder.id }, { ...source, folderId: folder.id }]
+    ? [folder, { ...target, folderId: folder.id }, { ...cleanSource, folderId: folder.id }]
     : [entry]);
 }
 
@@ -77,8 +78,12 @@ export function moveOutOfFolder(list, id, folderId) {
 }
 
 export function bindDrag(grid, { locked, canGroup, move, group, folderExit, moveOut, flipPage, crossPage, refresh, pageSize, isInFolder, shouldExitFolder, exitFolder, isFolder, folderOf, settle, moveOutRelative, moveOutInto, moveOutToEnd, onError }) {
+  let gridRect = null;
+  const invalidateGridRect = () => { gridRect = null; };
+  window.addEventListener('resize', invalidateGridRect, { passive: true });
+
   const edgeAt = x => {
-    const box = grid.getBoundingClientRect();
+    const box = (gridRect ??= grid.getBoundingClientRect());
     const zone = Math.min(110, box.width * .14);
     return x < box.left + zone ? -1 : x > box.right - zone ? 1 : 0;
   };
@@ -94,24 +99,25 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
       mutate();
       return;
     }
+    const tiles = [...grid.querySelectorAll('.tile[data-tile]')];
     const before = new Map();
-    for (const tile of grid.querySelectorAll('.tile[data-tile]')) {
+    for (const tile of tiles) {
       before.set(tile.dataset.tile, tile.getBoundingClientRect());
     }
     mutate();
     // 连续换位时先收掉上一次位移，再按布局位置重新计算，从当前视觉位置接着滑。
-    for (const tile of grid.querySelectorAll('.tile[data-tile]')) {
+    for (const tile of tiles) {
       for (const running of tile.getAnimations?.() ?? []) {
         if (running.id === 'shift') running.cancel();
       }
     }
-    for (const tile of grid.querySelectorAll('.tile[data-tile]')) {
+    for (const tile of tiles) {
       const previous = before.get(tile.dataset.tile);
       if (!previous) continue;
       const next = tile.getBoundingClientRect();
       const x = previous.left - next.left;
       const y = previous.top - next.top;
-      if (!x && !y) continue;
+      if (Math.abs(x) <= 0.5 && Math.abs(y) <= 0.5) continue;
       const animation = tile.animate?.(
         [{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }],
         { duration: 420, easing: 'cubic-bezier(.4, 0, .2, 1)' }
@@ -141,9 +147,14 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
     clearTimeout(flipTimer);
     flipTimer = 0;
     flipDirection = 0;
+    if (session?.slotTimer) {
+      clearTimeout(session.slotTimer);
+      session.slotTimer = 0;
+    }
   }
 
   function endSession() {
+    gridRect = null;
     if (!session) return;
     session.ghost?.remove();
     session.tile.classList.remove('dragging');
@@ -191,8 +202,20 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
       if (result !== false) {
         session.exited = true;
         session.li = null;
-        session.exitPromise = result?.then ? result : null;
         clearHover();
+        if (result?.then) {
+          const currentSession = session;
+          session.exitPromise = result;
+          result.finally(() => {
+            if (session !== currentSession) return;
+            session.exitPromise = null;
+            gridRect = null;
+            updateDrag();
+          });
+        } else {
+          session.exitPromise = null;
+          gridRect = null;
+        }
       }
     }
     if (session.exitPromise) return;
@@ -207,6 +230,7 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
         flipTimer = 0;
         if (!session?.moved) return;
         if (!flipPage(direction)) return;
+        gridRect = null;
         session.flipped = true;
         session.flipDirection = direction;
         clearHover();
@@ -254,7 +278,9 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
       if (!lockedInto) {
         const box = target.getBoundingClientRect();
         const ratio = (px - box.left) / box.width;
-        const center = ratio > .3 && ratio < .7 && canGroup(session.id, target.dataset.tile);
+        const targetIsFolder = Boolean(isFolder?.(target.dataset.tile));
+        const inZone = targetIsFolder ? ratio > .2 && ratio < .8 : ratio > .3 && ratio < .7;
+        const center = inZone && canGroup(session.id, target.dataset.tile);
         const targetLi = target.closest?.('li');
         if (session.li && targetLi && targetLi !== session.li) {
           if (ratio >= .5) {
@@ -268,7 +294,7 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
             mergeTimer = setTimeout(() => {
               mergeTimer = 0;
               if (hoverTile === target) target.dataset.drop = 'into';
-            }, 500);
+            }, targetIsFolder ? 180 : 240);
           }
         } else {
           clearTimeout(mergeTimer);
@@ -360,6 +386,9 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
       } else if (fromFolder) {
         if (drop === 'into' && targetId && intoFolder) {
           await moveOutInto?.(id, targetId);
+          acted = true;
+        } else if (drop === 'into' && targetId && targetId !== id) {
+          await group(id, targetId);
           acted = true;
         } else if (targetId && targetId !== id) {
           await moveOutRelative?.(id, targetId, after);

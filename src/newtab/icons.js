@@ -2,7 +2,6 @@ import { assetStore, includesOrigin, readEntries } from './storage.js';
 
 const limit = 256 * 1024;
 const iconByteLimit = 1024 * 1024;
-let targetIconSize = 256;
 const iconChanges = new BroadcastChannel('launch-tab-icons');
 
 // 只对常见后台类子域名回退到主域，避免把 a.b.pages.dev 这类误判成主域
@@ -60,26 +59,26 @@ function assetURL(value, page, allowInline = false) {
   }
 }
 
-function iconHint(url, type, sizes) {
+function iconHint(url, type, sizes, targetSize = 256) {
   sizes = typeof sizes === 'string' ? sizes : '';
   if (type === 'image/svg+xml' || /\.svg(?:[?#]|$)|^data:image\/svg\+xml[;,]/i.test(url) || /\bany\b/i.test(sizes)) {
-    return targetIconSize + 1;
+    return targetSize + 1;
   }
   return Math.max(0, ...[...(sizes ?? '').matchAll(/(\d+)x(\d+)/gi)]
-    .map(([, width, height]) => Math.min(Number(width), Number(height), targetIconSize)));
+    .map(([, width, height]) => Math.min(Number(width), Number(height), targetSize)));
 }
 
-function rankedIcons(candidates) {
+function rankedIcons(candidates, targetSize = 256) {
   const unique = new Map();
   for (const { url, type, sizes } of candidates) {
     if (!url) continue;
-    const hint = iconHint(url, type, sizes);
+    const hint = iconHint(url, type, sizes, targetSize);
     if (hint > (unique.get(url) ?? -1)) unique.set(url, hint);
   }
   return [...unique].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([url]) => url);
 }
 
-async function declaredIcons(homepage, deadline) {
+async function declaredIcons(homepage, deadline, targetSize = 256) {
   const response = await resource(homepage, deadline);
   if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/html')) {
     await response.body?.cancel().catch(() => {});
@@ -106,10 +105,10 @@ async function declaredIcons(homepage, deadline) {
     }
   }
   const manifest = assetURL(template.content.querySelector('link[rel~="manifest" i][href]')?.getAttribute('href'), page);
-  return { icons: rankedIcons(candidates), manifest, origin: page.origin };
+  return { icons: rankedIcons(candidates, targetSize), manifest, origin: page.origin };
 }
 
-async function manifestIcons(address, deadline) {
+async function manifestIcons(address, deadline, targetSize = 256) {
   const response = await resource(address, deadline);
   if (!response.ok || !response.body) {
     await response.body?.cancel().catch(() => {});
@@ -119,42 +118,53 @@ async function manifestIcons(address, deadline) {
   if (!Array.isArray(manifest?.icons)) return [];
   const page = new URL(response.url);
   return rankedIcons(manifest.icons.filter(icon => typeof icon?.src === 'string')
-    .map(icon => ({ url: assetURL(icon.src, page, true), sizes: icon.sizes, type: icon.type })));
+    .map(icon => ({ url: assetURL(icon.src, page, true), sizes: icon.sizes, type: icon.type })), targetSize);
 }
 
-async function downloadIcon(entryURL, allowService = true) {
+async function downloadIcon(entryURL, allowService = true, targetSize = 256) {
   const page = new URL(entryURL);
   page.search = '';
   page.hash = '';
   const homepage = `${page.origin}/`;
-  const deadline = AbortSignal.timeout(8000);
+  const deadline = AbortSignal.timeout(10000);
+  const enoughSize = Math.min(targetSize, 128);
   const attempted = new Set();
   let best;
+  const wanted = () => (best?.quality ?? 0) >= enoughSize;
   async function tryIcons(urls) {
+    const pending = [];
     for (const url of urls) {
-      if (deadline.aborted || attempted.size >= 12) return;
+      if (deadline.aborted || wanted() || attempted.size >= 12) break;
       if (attempted.has(url)) continue;
       attempted.add(url);
-      try {
-        const candidate = await downloadIconAt(url, deadline, best?.quality ?? 0);
-        if (candidate) best = candidate;
-      } catch {
-        continue;
-      }
+      pending.push(url);
     }
+    let index = 0;
+    const worker = async () => {
+      while (index < pending.length && !deadline.aborted && !wanted()) {
+        const url = pending[index++];
+        try {
+          const candidate = await downloadIconAt(url, deadline, best?.quality ?? 0, targetSize);
+          if (candidate && (!best || candidate.quality >= best.quality)) best = candidate;
+        } catch {
+          continue;
+        }
+      }
+    };
+    const concurrency = Math.min(2, pending.length);
+    if (concurrency) await Promise.all(Array.from({ length: concurrency }, worker));
   }
-  const wanted = () => best?.quality >= targetIconSize;
   await tryIcons([`${page.origin}/favicon.ico`]);
   const manifests = new Set();
   const origins = new Set([page.origin]);
   for (const address of new Set([homepage, page.href])) {
     if (deadline.aborted || wanted()) break;
-    const { icons = [], manifest, origin } = await declaredIcons(address, deadline).catch(() => ({}));
+    const { icons = [], manifest, origin } = await declaredIcons(address, deadline, targetSize).catch(() => ({}));
     if (origin) origins.add(origin);
     await tryIcons(icons);
     if (manifest && !manifests.has(manifest) && !deadline.aborted && !wanted()) {
       manifests.add(manifest);
-      await tryIcons(await manifestIcons(manifest, deadline).catch(() => []));
+      await tryIcons(await manifestIcons(manifest, deadline, targetSize).catch(() => []));
     }
   }
   if (!wanted()) {
@@ -163,24 +173,25 @@ async function downloadIcon(entryURL, allowService = true) {
     ]));
   }
   // 站点自己拿不到时（如 AWS WAF 拦截、要求登录）用图标服务兜底，只发送域名
-  if (allowService && (!best?.quality || best.quality < targetIconSize)) {
-    const service = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(page.hostname)}&sz=${targetIconSize}`;
+  if (allowService && !deadline.aborted && (!best?.quality || best.quality < enoughSize)) {
+    const service = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(page.hostname)}&sz=${targetSize}`;
     try {
-      const candidate = await downloadIconAt(service, AbortSignal.timeout(6000), best?.quality ?? 0);
-      if (candidate) best = candidate;
+      const candidate = await downloadIconAt(service, AbortSignal.any([deadline, AbortSignal.timeout(4000)]), best?.quality ?? 0, targetSize);
+      if (candidate && (!best || candidate.quality >= best.quality)) best = candidate;
     } catch {
       // 服务也不可用时保留已拿到的图标或首字兜底
     }
   }
   // 管理后台这类子域名往往没有图标，退回主域名再试
-  if (!best?.quality || best.quality < targetIconSize) {
+  if (!deadline.aborted && (!best?.quality || best.quality < enoughSize)) {
     const root = rootDomain(page.hostname);
     const addresses = root ? [`https://www.${root}/favicon.ico`] : [];
-    if (root && allowService) addresses.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(root)}&sz=${targetIconSize}`);
+    if (root && allowService) addresses.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(root)}&sz=${targetSize}`);
     for (const address of addresses) {
+      if (deadline.aborted) break;
       try {
-        const candidate = await downloadIconAt(address, AbortSignal.timeout(6000), best?.quality ?? 0);
-        if (candidate) { best = candidate; break; }
+        const candidate = await downloadIconAt(address, AbortSignal.any([deadline, AbortSignal.timeout(4000)]), best?.quality ?? 0, targetSize);
+        if (candidate && (!best || candidate.quality >= best.quality)) { best = candidate; break; }
       } catch {
         continue;
       }
@@ -190,7 +201,7 @@ async function downloadIcon(entryURL, allowService = true) {
   throw new Error('网站没有提供可读取的图标。');
 }
 
-async function downloadIconAt(url, deadline, minimumQuality) {
+async function downloadIconAt(url, deadline, minimumQuality, targetSize = 256) {
   const response = await resource(url, deadline);
   const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
   if (!response.ok || !response.body || type === 'text/html') {
@@ -224,7 +235,7 @@ async function downloadIconAt(url, deadline, minimumQuality) {
     }
     const sourceSide = Math.min(bitmap.width, bitmap.height);
     if (!sourceSide) throw new Error('这个图标没有可用的像素尺寸。');
-    const quality = Math.min(targetIconSize, Math.round(sourceSide));
+    const quality = Math.min(targetSize, Math.round(sourceSide));
     // 小图不强行放大；只保存不劣于已有候选的版本。
     if (quality < minimumQuality) return null;
     const size = Math.max(16, quality);
@@ -261,13 +272,13 @@ async function fetchIcon(entry, { access = requestIconAccess(), reuseCached = fa
   const url = new URL(entry.url);
   const { iconQuality, iconService } = await chrome.storage.local.get(['iconQuality', 'iconService']);
   const quality = Number(iconQuality);
-  if ([128, 256, 512].includes(quality)) targetIconSize = quality;
+  const targetSize = [128, 256, 512].includes(quality) ? quality : 256;
   if (!await access) throw new Error('未授权图标访问，仍可正常打开网站。');
   if (reuseCached && await assetStore('readonly', store => store.get(url.origin))) return;
   onStatus(`正在获取 ${entry.name} 的图标…`);
   let icon;
   try {
-    icon = await downloadIcon(url, iconService !== false);
+    icon = await downloadIcon(url, iconService !== false, targetSize);
   } catch {
     throw new Error('未能获取图标。启动台会保留旧图标，或显示名称首字。');
   }
@@ -275,7 +286,7 @@ async function fetchIcon(entry, { access = requestIconAccess(), reuseCached = fa
     if (!includesOrigin(await readEntries(), url.origin)) return;
     await assetStore('readwrite', store => store.put(icon, url.origin));
     iconChanges.postMessage(url.origin);
-    onSaved();
+    onSaved(url.origin);
     onStatus(`${entry.name} 的图标已存到本机。`);
   });
 }
