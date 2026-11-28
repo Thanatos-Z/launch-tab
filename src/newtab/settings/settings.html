@@ -1,0 +1,74 @@
+<dialog id="settings" aria-labelledby="heading">
+  <div class="settings-layout">
+    <aside class="settings-sidebar">
+      <h1 id="heading">设置</h1>
+      <nav aria-label="设置分类">
+        <button type="button" data-settings-panel="icon-settings" aria-controls="icon-settings" aria-pressed="true" autofocus><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#grid"/></svg>图标</button>
+        <button type="button" data-settings-panel="wallpaper-settings" aria-controls="wallpaper-settings" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#image"/></svg>背景</button>
+        <button type="button" data-settings-panel="search-settings" aria-controls="search-settings" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#search"/></svg>搜索</button>
+        <button type="button" data-settings-panel="backup-settings" aria-controls="backup-settings" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#archive"/></svg>备份</button>
+      </nav>
+    </aside>
+    <div class="settings-content">
+      <form method="dialog" class="settings-close"><button aria-label="关闭设置"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#x"/></svg></button></form>
+      <section id="icon-settings" aria-labelledby="icons-heading">
+        <h2 id="icons-heading">图标</h2>
+        <div class="settings-group">
+          <label class="list-row"><span>显示图标名称</span><input id="show-names" type="checkbox" role="switch"></label>
+          <label class="list-row"><span>自动获取缺失图标</span><input id="auto-icons" type="checkbox" role="switch"></label>
+        </div>
+        <p class="hint">名称默认隐藏，鼠标悬停在图标上仍可查看。自动取图默认关闭；开启后，已授权时会在后台补齐缺少图标的网站。</p>
+      </section>
+      <section id="wallpaper-settings" aria-labelledby="wallpaper-heading" hidden>
+        <h2 id="wallpaper-heading">背景</h2>
+        <fieldset id="background-settings" class="settings-group" aria-labelledby="wallpaper-heading">
+          <label class="list-row" for="background-color"><span>背景颜色</span><input id="background-color" type="color" value="#070a0b"></label>
+          <label class="list-row" for="background-blur"><span>图片模糊 <output id="blur-value" for="background-blur">0</output></span><input id="background-blur" type="range" min="0" max="32" value="0" disabled></label>
+          <div class="list-row">
+            <label for="background-file">背景图片</label>
+            <div class="wallpaper-control">
+              <img id="wallpaper-thumb" class="wallpaper-thumb" alt="" hidden>
+              <input id="background-file" type="file" accept="image/png,image/jpeg,image/webp">
+              <button id="remove-background" class="link-button" type="button" hidden>移除</button>
+            </div>
+          </div>
+        </fieldset>
+        <p class="hint">支持 PNG、JPEG、WebP，最大 10 MB。没有图片时显示背景颜色。</p>
+      </section>
+      <section id="search-settings" aria-labelledby="search-heading" hidden>
+        <h2 id="search-heading">搜索</h2>
+        <div class="settings-group">
+          <label class="list-row" for="search-engine"><span>搜索引擎</span><select id="search-engine"></select></label>
+        </div>
+        <form id="custom-engine-form" class="settings-group engine-form">
+          <div class="list-row">
+            <span>添加引擎</span>
+            <div class="engine-add">
+              <input id="engine-name" type="text" placeholder="名称" maxlength="40" aria-label="搜索引擎名称">
+              <input id="engine-url" type="text" spellcheck="false" placeholder="搜索地址，用 {q} 表示关键词" maxlength="2048" aria-label="搜索地址">
+              <button class="secondary" type="submit"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#plus"/></svg>添加</button>
+            </div>
+          </div>
+        </form>
+        <div id="custom-engine-list" class="settings-group" hidden></div>
+        <p class="hint">默认提供 Google、Bing、DuckDuckGo、百度。也可以添加其他引擎，搜索地址里用 <code>{q}</code> 代表搜索词。启动台点引擎图标即可循环切换。</p>
+      </section>
+      <section id="backup-settings" aria-labelledby="backup-heading" hidden>
+        <h2 id="backup-heading">备份</h2>
+        <div class="settings-group">
+          <div class="list-row">
+            <div class="row-copy"><strong>导出备份</strong><small>网址、文件夹、图标和背景图片</small></div>
+            <button id="export-backup" class="secondary" type="button"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#download"/></svg>导出</button>
+          </div>
+          <div class="list-row">
+            <div class="row-copy"><strong>导入备份</strong><small>会先确认，再覆盖当前启动台</small></div>
+            <input id="import-backup" type="file" accept="application/json,.json">
+          </div>
+        </div>
+        <p class="hint">移除扩展前先导出；恢复时用同一个扩展导入。现有数据会被备份内容替换。</p>
+        <p id="backup-status" role="status"></p>
+      </section>
+      <p id="settings-status" role="status"></p>
+    </div>
+  </div>
+</dialog>

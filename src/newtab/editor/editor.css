@@ -1,0 +1,5 @@
+#editor-dialog { max-width: 520px; }
+#editor { display: flex; flex-wrap: wrap; gap: 8px; }
+#editor { align-items: end; }
+#editor label { display: grid; grid-template-columns: auto 1fr; gap: 4px; flex: 1 1 150px; }
+#editor input { grid-column: 1 / -1; width: 100%; }

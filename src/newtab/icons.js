@@ -1,0 +1,244 @@
+import { assetStore, includesOrigin, readEntries } from './storage.js';
+
+const limit = 256 * 1024;
+const iconByteLimit = 1024 * 1024;
+const targetIconSize = 256;
+const iconChanges = new BroadcastChannel('launch-tab-icons');
+
+function resource(url, deadline) {
+  return fetch(url, {
+    credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'follow',
+    cache: 'no-cache', signal: AbortSignal.any([deadline, AbortSignal.timeout(3500)])
+  });
+}
+
+async function readPrefix(response, maximum, stop = () => false) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let bytes = 0;
+  try {
+    while (bytes < maximum && !stop(text)) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value.subarray(0, maximum - bytes), { stream: true });
+      bytes += value.byteLength;
+    }
+    return text + decoder.decode();
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+function assetURL(value, page, allowInline = false) {
+  const href = value?.trim();
+  if (!href) return;
+  try {
+    const url = new URL(href, page);
+    if (url.protocol === 'data:') {
+      if (!allowInline || href.length > limit || !/^data:image\/(?:svg\+xml|png|apng|jpeg|gif|webp|avif|bmp|x-icon|ico|vnd\.microsoft\.icon)[;,]/i.test(href)) return;
+    } else {
+      if (url.username || url.password || !['http:', 'https:'].includes(url.protocol)) return;
+      if (url.origin !== page.origin && (url.protocol !== 'https:' || !/\.[a-z][a-z\d-]*$/i.test(url.hostname) || /\.(localhost|local|internal|test)$/i.test(url.hostname))) return;
+    }
+    url.hash = '';
+    return url.href;
+  } catch {
+    return;
+  }
+}
+
+function iconHint(url, type, sizes) {
+  sizes = typeof sizes === 'string' ? sizes : '';
+  if (type === 'image/svg+xml' || /\.svg(?:[?#]|$)|^data:image\/svg\+xml[;,]/i.test(url) || /\bany\b/i.test(sizes)) {
+    return targetIconSize + 1;
+  }
+  return Math.max(0, ...[...(sizes ?? '').matchAll(/(\d+)x(\d+)/gi)]
+    .map(([, width, height]) => Math.min(Number(width), Number(height), targetIconSize)));
+}
+
+function rankedIcons(candidates) {
+  const unique = new Map();
+  for (const { url, type, sizes } of candidates) {
+    if (!url) continue;
+    const hint = iconHint(url, type, sizes);
+    if (hint > (unique.get(url) ?? -1)) unique.set(url, hint);
+  }
+  return [...unique].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([url]) => url);
+}
+
+async function declaredIcons(homepage, deadline) {
+  const response = await resource(homepage, deadline);
+  if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/html')) {
+    await response.body?.cancel().catch(() => {});
+    return {};
+  }
+  const html = await readPrefix(response, limit, text => /<\/head\s*>/i.test(text));
+  const template = document.createElement('template');
+  template.innerHTML = html.split(/<\/head\s*>/i, 1)[0];
+  const page = new URL(response.url);
+  const selectors = [
+    'link[rel~="icon" i][href]',
+    'link[rel~="apple-touch-icon" i][href], link[rel~="apple-touch-icon-precomposed" i][href]',
+    'link[rel~="mask-icon" i][href]',
+    'meta[name="msapplication-TileImage" i][content]'
+  ];
+  const candidates = [];
+  for (const selector of selectors) {
+    for (const node of template.content.querySelectorAll(selector)) {
+      candidates.push({
+        url: assetURL(node.getAttribute('href') ?? node.getAttribute('content'), page, true),
+        type: node.getAttribute('type'),
+        sizes: node.getAttribute('sizes')
+      });
+    }
+  }
+  const manifest = assetURL(template.content.querySelector('link[rel~="manifest" i][href]')?.getAttribute('href'), page);
+  return { icons: rankedIcons(candidates), manifest, origin: page.origin };
+}
+
+async function manifestIcons(address, deadline) {
+  const response = await resource(address, deadline);
+  if (!response.ok || !response.body) {
+    await response.body?.cancel().catch(() => {});
+    return [];
+  }
+  const manifest = JSON.parse(await readPrefix(response, 64 * 1024));
+  if (!Array.isArray(manifest?.icons)) return [];
+  const page = new URL(response.url);
+  return rankedIcons(manifest.icons.filter(icon => typeof icon?.src === 'string')
+    .map(icon => ({ url: assetURL(icon.src, page, true), sizes: icon.sizes, type: icon.type })));
+}
+
+async function downloadIcon(entryURL) {
+  const page = new URL(entryURL);
+  page.search = '';
+  page.hash = '';
+  const homepage = `${page.origin}/`;
+  const deadline = AbortSignal.timeout(8000);
+  const attempted = new Set();
+  let best;
+  async function tryIcons(urls) {
+    for (const url of urls) {
+      if (deadline.aborted || attempted.size >= 12) return;
+      if (attempted.has(url)) continue;
+      attempted.add(url);
+      try {
+        const candidate = await downloadIconAt(url, deadline, best?.quality ?? 0);
+        if (candidate) best = candidate;
+      } catch {
+        continue;
+      }
+    }
+  }
+  const wanted = () => best?.quality >= targetIconSize;
+  await tryIcons([`${page.origin}/favicon.ico`]);
+  const manifests = new Set();
+  const origins = new Set([page.origin]);
+  for (const address of new Set([homepage, page.href])) {
+    if (deadline.aborted || wanted()) break;
+    const { icons = [], manifest, origin } = await declaredIcons(address, deadline).catch(() => ({}));
+    if (origin) origins.add(origin);
+    await tryIcons(icons);
+    if (manifest && !manifests.has(manifest) && !deadline.aborted && !wanted()) {
+      manifests.add(manifest);
+      await tryIcons(await manifestIcons(manifest, deadline).catch(() => []));
+    }
+  }
+  if (!wanted()) {
+    await tryIcons([...origins].flatMap(origin => [
+      `${origin}/favicon.png`, `${origin}/apple-touch-icon.png`, `${origin}/apple-touch-icon-precomposed.png`
+    ]));
+  }
+  if (best) return best.blob;
+  throw new Error('网站没有提供可读取的图标。');
+}
+
+async function downloadIconAt(url, deadline, minimumQuality) {
+  const response = await resource(url, deadline);
+  const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  if (!response.ok || !response.body || type === 'text/html') {
+    await response.body?.cancel().catch(() => {});
+    throw new Error('网站没有返回图标。');
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let bytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > iconByteLimit) {
+      await reader.cancel();
+      throw new Error('网站图标超过 1 MiB。');
+    }
+    chunks.push(value);
+  }
+  const blob = new Blob(chunks, { type });
+  let bitmap;
+  let objectURL;
+  try {
+    if (type === 'image/svg+xml' || ['image/x-icon', 'image/vnd.microsoft.icon'].includes(type)) {
+      objectURL = URL.createObjectURL(blob);
+      bitmap = new Image();
+      bitmap.src = objectURL;
+      await bitmap.decode();
+    } else {
+      bitmap = await createImageBitmap(blob);
+    }
+    const sourceSide = Math.min(bitmap.width, bitmap.height);
+    if (!sourceSide) throw new Error('这个图标没有可用的像素尺寸。');
+    const quality = Math.min(targetIconSize, Math.round(sourceSide));
+    // 小图不强行放大；只保存不劣于已有候选的版本。
+    if (quality < minimumQuality) return null;
+    const size = Math.max(16, quality);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const scale = size / Math.max(bitmap.width, bitmap.height);
+    const width = bitmap.width * scale;
+    const height = bitmap.height * scale;
+    canvas.getContext('2d').drawImage(bitmap, (size - width) / 2, (size - height) / 2, width, height);
+    const png = await new Promise((resolve, reject) => canvas.toBlob(result => {
+      if (result) resolve(result);
+      else reject(new Error('不能保存这个图标。'));
+    }));
+    return { blob: png, quality };
+  } finally {
+    bitmap?.close?.();
+    if (objectURL) URL.revokeObjectURL(objectURL);
+  }
+}
+
+async function requestIconAccess() {
+  return chrome.permissions.request({ origins: ['https://*/*', 'http://*/*'] });
+}
+
+async function hasIconAccess() {
+  try {
+    return await chrome.permissions.contains({ origins: ['https://*/*', 'http://*/*'] });
+  } catch {
+    return false;
+  }
+}
+
+async function fetchIcon(entry, { access = requestIconAccess(), reuseCached = false, onStatus, onSaved }) {
+  const url = new URL(entry.url);
+  if (!await access) throw new Error('未授权图标访问，仍可正常打开网站。');
+  if (reuseCached && await assetStore('readonly', store => store.get(url.origin))) return;
+  onStatus(`正在获取 ${entry.name} 的图标…`);
+  let icon;
+  try {
+    icon = await downloadIcon(url);
+  } catch {
+    throw new Error('未能获取图标。启动台会保留旧图标，或显示名称首字。');
+  }
+  await navigator.locks.request('launch-tab-entries', async () => {
+    if (!includesOrigin(await readEntries(), url.origin)) return;
+    await assetStore('readwrite', store => store.put(icon, url.origin));
+    iconChanges.postMessage(url.origin);
+    onSaved();
+    onStatus(`${entry.name} 的图标已存到本机。`);
+  });
+}
+
+export { fetchIcon, hasIconAccess, iconChanges, requestIconAccess };

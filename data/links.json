@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "entries": [
+    { "id": "chatgpt", "name": "ChatGPT", "url": "https://chatgpt.com/" },
+    { "id": "gemini", "name": "Gemini", "url": "https://gemini.google.com/" },
+    { "id": "claude", "name": "Claude", "url": "https://claude.ai/" },
+    { "id": "gmail", "name": "Gmail", "url": "https://mail.google.com/" },
+    { "id": "outlook", "name": "Outlook", "url": "https://outlook.live.com/" },
+    { "id": "icloud", "name": "iCloud", "url": "https://www.icloud.com/" },
+    { "id": "youtube", "name": "YouTube", "url": "https://www.youtube.com/" }
+  ]
+}

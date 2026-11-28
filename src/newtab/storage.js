@@ -1,0 +1,63 @@
+const gear = { id: 'settings', name: '设置' };
+let database;
+
+function assetStore(mode, run) {
+  database ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open('launch-tab', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('icons');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  }).catch(error => {
+    database = undefined;
+    throw error;
+  });
+  return database.then(db => new Promise((resolve, reject) => {
+    const transaction = db.transaction('icons', mode);
+    const request = run(transaction.objectStore('icons'));
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = () => reject(transaction.error);
+  }));
+}
+
+async function seedEntries() {
+  try {
+    const response = await fetch(new URL('../../data/links.json', import.meta.url));
+    if (!response.ok) throw new Error('默认数据不存在。');
+    const data = await response.json();
+    if (!Array.isArray(data?.entries)) throw new Error('默认数据格式不对。');
+    const entries = [];
+    for (const item of data.entries) {
+      if (!item || typeof item.id !== 'string' || !item.id || item.id === gear.id) continue;
+      if (item.folder === true) {
+        entries.push({ id: item.id, name: String(item.name || '文件夹').slice(0, 120), folder: true });
+        continue;
+      }
+      let url;
+      try {
+        url = new URL(item.url);
+      } catch {
+        continue;
+      }
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
+      entries.push({ id: item.id, name: String(item.name || url.hostname).slice(0, 120), url: url.href });
+    }
+    return entries;
+  } catch {
+    return [];
+  }
+}
+
+async function readEntries() {
+  const stored = (await chrome.storage.local.get('entries')).entries;
+  if (Array.isArray(stored)) return stored;
+  const seeded = await seedEntries();
+  const entries = seeded.length ? [...seeded, gear] : [gear];
+  await chrome.storage.local.set({ entries });
+  return entries;
+}
+
+function includesOrigin(list, origin) {
+  return list.some(entry => entry.url && new URL(entry.url).origin === origin);
+}
+
+export { assetStore, gear, includesOrigin, readEntries };

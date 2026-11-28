@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Launch Tab</title>
+  <link rel="icon" href="../../assets/app-icon/icon-32.png">
+  <link rel="stylesheet" href="newtab.css">
+  <script type="module" src="newtab.js"></script>
+</head>
+<body>
+  <div id="wallpaper" aria-hidden="true" hidden><img id="wallpaper-image" alt=""></div>
+  <main>
+    <section id="launch" tabindex="0" aria-label="Launch Tab" aria-describedby="empty">
+      <form id="search-form" role="search">
+        <label class="sr-only" id="search-label" for="search-input">搜索</label>
+        <button id="engine-button" type="button" aria-label="切换搜索引擎" title="切换搜索引擎"><span id="engine-mark" aria-hidden="true">G</span></button>
+        <input id="search-input" type="search" autocomplete="off" spellcheck="false" aria-labelledby="search-label">
+      </form>
+      <div id="folder-backdrop" hidden></div>
+      <div id="folder-bar" hidden>
+        <h1><button id="folder-name" class="folder-title" type="button" title="重命名文件夹"></button></h1>
+      </div>
+      <div id="folder-shell">
+        <ul id="grid" aria-label="快捷入口"></ul>
+        <nav id="pagination" aria-label="启动台分页" hidden>
+          <button id="previous-page" type="button" aria-label="上一页"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#chevron-left"/></svg></button>
+          <span id="page-number" aria-live="polite"></span>
+          <button id="next-page" type="button" aria-label="下一页"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#chevron-right"/></svg></button>
+        </nav>
+        <p id="empty" hidden>在空白处双指点按或右键，选择「添加图标」。键盘可按 Shift + F10。</p>
+      </div>
+      <p id="launch-status" role="status"></p>
+      <p id="load-error" role="alert"></p>
+    </section>
+  </main>
+  <div id="launcher-menu" popover></div>
+  <template id="gear"><svg class="ui-icon gear-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#gear"/></svg></template>
+</body>
+</html>

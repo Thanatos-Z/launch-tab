@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Launch Tab",
+  "version": "1.0.0",
+  "description": "把 Chrome 新标签页变成你的网址启动台。",
+  "icons": {
+    "16": "assets/app-icon/icon-16.png",
+    "32": "assets/app-icon/icon-32.png",
+    "48": "assets/app-icon/icon-48.png",
+    "128": "assets/app-icon/icon-128.png"
+  },
+  "chrome_url_overrides": { "newtab": "src/newtab/newtab.html" },
+  "permissions": ["storage"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"]
+}
