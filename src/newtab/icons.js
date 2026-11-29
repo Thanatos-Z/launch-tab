@@ -1,8 +1,9 @@
-import { assetStore, includesOrigin, readEntries } from './storage.js';
+import { assetStore, hasAsset, includesOrigin, readEntries } from './storage.js';
 
 const limit = 256 * 1024;
 const iconByteLimit = 1024 * 1024;
 const iconChanges = new BroadcastChannel('launch-tab-icons');
+const inFlight = new Map();
 
 // 只对常见后台类子域名回退到主域，避免把 a.b.pages.dev 这类误判成主域
 const serviceHosts = new Set(['www', 'admin', 'store', 'console', 'my', 'app', 'account', 'accounts', 'mail', 'web', 'seller', 'platform', 'cloud', 'dash', 'player', 'shop', 'login']);
@@ -131,20 +132,20 @@ async function downloadIcon(entryURL, allowService = true, targetSize = 256) {
   const attempted = new Set();
   let best;
   const wanted = () => (best?.quality ?? 0) >= enoughSize;
-  async function tryIcons(urls) {
+  async function tryIcons(urls, signal = deadline) {
     const pending = [];
     for (const url of urls) {
-      if (deadline.aborted || wanted() || attempted.size >= 12) break;
+      if (signal.aborted || wanted() || attempted.size >= 12) break;
       if (attempted.has(url)) continue;
       attempted.add(url);
       pending.push(url);
     }
     let index = 0;
     const worker = async () => {
-      while (index < pending.length && !deadline.aborted && !wanted()) {
+      while (index < pending.length && !signal.aborted && !wanted()) {
         const url = pending[index++];
         try {
-          const candidate = await downloadIconAt(url, deadline, best?.quality ?? 0, targetSize);
+          const candidate = await downloadIconAt(url, signal, best?.quality ?? 0, targetSize);
           if (candidate && (!best || candidate.quality >= best.quality)) best = candidate;
         } catch {
           continue;
@@ -154,51 +155,71 @@ async function downloadIcon(entryURL, allowService = true, targetSize = 256) {
     const concurrency = Math.min(2, pending.length);
     if (concurrency) await Promise.all(Array.from({ length: concurrency }, worker));
   }
-  await tryIcons([`${page.origin}/favicon.ico`]);
   const manifests = new Set();
   const origins = new Set([page.origin]);
-  for (const address of new Set([homepage, page.href])) {
-    if (deadline.aborted || wanted()) break;
-    const { icons = [], manifest, origin } = await declaredIcons(address, deadline, targetSize).catch(() => ({}));
-    if (origin) origins.add(origin);
-    await tryIcons(icons);
-    if (manifest && !manifests.has(manifest) && !deadline.aborted && !wanted()) {
-      manifests.add(manifest);
-      await tryIcons(await manifestIcons(manifest, deadline, targetSize).catch(() => []));
-    }
-  }
-  if (!wanted()) {
-    await tryIcons([...origins].flatMap(origin => [
-      `${origin}/favicon.png`, `${origin}/apple-touch-icon.png`, `${origin}/apple-touch-icon-precomposed.png`
-    ]));
-  }
-  // 站点自己拿不到时（如 AWS WAF 拦截、要求登录）用图标服务兜底，只发送域名
-  if (allowService && !deadline.aborted && (!best?.quality || best.quality < enoughSize)) {
-    const service = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(page.hostname)}&sz=${targetSize}`;
-    try {
-      const candidate = await downloadIconAt(service, AbortSignal.any([deadline, AbortSignal.timeout(4000)]), best?.quality ?? 0, targetSize);
-      if (candidate && (!best || candidate.quality >= best.quality)) best = candidate;
-    } catch {
-      // 服务也不可用时保留已拿到的图标或首字兜底
-    }
-  }
-  // 管理后台这类子域名往往没有图标，退回主域名再试
-  if (!deadline.aborted && (!best?.quality || best.quality < enoughSize)) {
-    const root = rootDomain(page.hostname);
-    const addresses = root ? [`https://www.${root}/favicon.ico`] : [];
-    if (root && allowService) addresses.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(root)}&sz=${targetSize}`);
-    for (const address of addresses) {
-      if (deadline.aborted) break;
-      try {
-        const candidate = await downloadIconAt(address, AbortSignal.any([deadline, AbortSignal.timeout(4000)]), best?.quality ?? 0, targetSize);
-        if (candidate && (!best || candidate.quality >= best.quality)) { best = candidate; break; }
-      } catch {
-        continue;
+  const homepageController = new AbortController();
+  const faviconController = new AbortController();
+  const homepageSignal = AbortSignal.any([deadline, homepageController.signal]);
+  const faviconSignal = AbortSignal.any([deadline, faviconController.signal]);
+  try {
+    const homepageTask = declaredIcons(homepage, homepageSignal, targetSize).catch(() => ({}));
+    const faviconTask = tryIcons([`${page.origin}/favicon.ico`], faviconSignal).then(() => {
+      if (wanted()) homepageController.abort();
+    });
+    const pages = [homepage];
+    if (page.href !== homepage) pages.push(page.href);
+    for (let i = 0; i < pages.length; i++) {
+      if (deadline.aborted || wanted()) break;
+      const { icons = [], manifest, origin } = i === 0
+        ? await homepageTask
+        : await declaredIcons(pages[i], deadline, targetSize).catch(() => ({}));
+      if (deadline.aborted || wanted()) break;
+      if (origin) origins.add(origin);
+      await tryIcons(icons);
+      if (manifest && !manifests.has(manifest) && !deadline.aborted && !wanted()) {
+        manifests.add(manifest);
+        await tryIcons(await manifestIcons(manifest, deadline, targetSize).catch(() => []));
       }
     }
+    if (!wanted() && !deadline.aborted) {
+      await faviconTask;
+    }
+    if (!wanted()) {
+      await tryIcons([...origins].flatMap(origin => [
+        `${origin}/favicon.png`, `${origin}/apple-touch-icon.png`, `${origin}/apple-touch-icon-precomposed.png`
+      ]));
+    }
+    // 站点自己拿不到时（如 AWS WAF 拦截、要求登录）用图标服务兜底，只发送域名
+    if (allowService && !deadline.aborted && (!best?.quality || best.quality < enoughSize)) {
+      const service = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(page.hostname)}&sz=${targetSize}`;
+      try {
+        const candidate = await downloadIconAt(service, AbortSignal.any([deadline, AbortSignal.timeout(4000)]), best?.quality ?? 0, targetSize);
+        if (candidate && (!best || candidate.quality >= best.quality)) best = candidate;
+      } catch {
+        // 服务也不可用时保留已拿到的图标或首字兜底
+      }
+    }
+    // 管理后台这类子域名往往没有图标，退回主域名再试
+    if (!deadline.aborted && (!best?.quality || best.quality < enoughSize)) {
+      const root = rootDomain(page.hostname);
+      const addresses = root ? [`https://www.${root}/favicon.ico`] : [];
+      if (root && allowService) addresses.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(root)}&sz=${targetSize}`);
+      for (const address of addresses) {
+        if (deadline.aborted) break;
+        try {
+          const candidate = await downloadIconAt(address, AbortSignal.any([deadline, AbortSignal.timeout(4000)]), best?.quality ?? 0, targetSize);
+          if (candidate && (!best || candidate.quality >= best.quality)) { best = candidate; break; }
+        } catch {
+          continue;
+        }
+      }
+    }
+    if (best) return best.blob;
+    throw new Error('网站没有提供可读取的图标。');
+  } finally {
+    homepageController.abort();
+    faviconController.abort();
   }
-  if (best) return best.blob;
-  throw new Error('网站没有提供可读取的图标。');
 }
 
 async function downloadIconAt(url, deadline, minimumQuality, targetSize = 256) {
@@ -239,17 +260,27 @@ async function downloadIconAt(url, deadline, minimumQuality, targetSize = 256) {
     // 小图不强行放大；只保存不劣于已有候选的版本。
     if (quality < minimumQuality) return null;
     const size = Math.max(16, quality);
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = size;
     const scale = size / Math.max(bitmap.width, bitmap.height);
     const width = bitmap.width * scale;
     const height = bitmap.height * scale;
-    canvas.getContext('2d').drawImage(bitmap, (size - width) / 2, (size - height) / 2, width, height);
-    const png = await new Promise((resolve, reject) => canvas.toBlob(result => {
-      if (result) resolve(result);
-      else reject(new Error('不能保存这个图标。'));
-    }));
-    return { blob: png, quality };
+    const dx = (size - width) / 2;
+    const dy = (size - height) / 2;
+    let encoded;
+    if (typeof OffscreenCanvas !== 'undefined') {
+      const canvas = new OffscreenCanvas(size, size);
+      canvas.getContext('2d').drawImage(bitmap, dx, dy, width, height);
+      encoded = await canvas.convertToBlob({ type: 'image/webp', quality: .92 })
+        .catch(() => canvas.convertToBlob({ type: 'image/png' }));
+    } else {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      canvas.getContext('2d').drawImage(bitmap, dx, dy, width, height);
+      encoded = await new Promise((resolve, reject) => canvas.toBlob(result => {
+        if (result) resolve(result);
+        else reject(new Error('不能保存这个图标。'));
+      }, 'image/webp', .92));
+    }
+    return { blob: encoded, quality };
   } finally {
     bitmap?.close?.();
     if (objectURL) URL.revokeObjectURL(objectURL);
@@ -268,27 +299,74 @@ async function hasIconAccess() {
   }
 }
 
-async function fetchIcon(entry, { access = requestIconAccess(), reuseCached = false, onStatus, onSaved }) {
+async function fetchIcon(entry, { access = requestIconAccess(), reuseCached = false, targetSize, allowService, onStatus, onSaved }) {
   const url = new URL(entry.url);
-  const { iconQuality, iconService } = await chrome.storage.local.get(['iconQuality', 'iconService']);
-  const quality = Number(iconQuality);
-  const targetSize = [128, 256, 512].includes(quality) ? quality : 256;
   if (!await access) throw new Error('未授权图标访问，仍可正常打开网站。');
-  if (reuseCached && await assetStore('readonly', store => store.get(url.origin))) return;
-  onStatus(`正在获取 ${entry.name} 的图标…`);
-  let icon;
-  try {
-    icon = await downloadIcon(url, iconService !== false, targetSize);
-  } catch {
-    throw new Error('未能获取图标。启动台会保留旧图标，或显示名称首字。');
+  let resolvedSize = targetSize;
+  let resolvedService = allowService;
+  if (resolvedSize === undefined || resolvedService === undefined) {
+    const { iconQuality, iconService } = await chrome.storage.local.get(['iconQuality', 'iconService']);
+    const quality = Number(iconQuality);
+    resolvedSize ??= [128, 256, 512].includes(quality) ? quality : 256;
+    resolvedService ??= iconService !== false;
   }
-  await navigator.locks.request('launch-tab-entries', async () => {
-    if (!includesOrigin(await readEntries(), url.origin)) return;
-    await assetStore('readwrite', store => store.put(icon, url.origin));
-    iconChanges.postMessage(url.origin);
-    onSaved(url.origin);
-    onStatus(`${entry.name} 的图标已存到本机。`);
-  });
+  while (true) {
+    const existing = inFlight.get(url.origin);
+    if (!existing) break;
+    const compatible = (reuseCached || !existing.reuseCached)
+      && resolvedSize <= existing.targetSize
+      && (!resolvedService || existing.allowService);
+    if (compatible) {
+      if (onSaved) existing.onSaved.add(onSaved);
+      if (onStatus) {
+        existing.onStatus.add(onStatus);
+        if (existing.lastStatus) onStatus(existing.lastStatus);
+      }
+      return existing.promise;
+    }
+    await existing.promise.catch(() => {});
+  }
+  const record = {
+    promise: null,
+    reuseCached,
+    targetSize: resolvedSize,
+    allowService: resolvedService,
+    onSaved: new Set(onSaved ? [onSaved] : []),
+    onStatus: new Set(onStatus ? [onStatus] : []),
+    lastStatus: undefined
+  };
+  const emitStatus = message => {
+    record.lastStatus = message;
+    for (const fn of record.onStatus) fn(message);
+  };
+  const emitSaved = (origin, icon) => {
+    for (const fn of record.onSaved) fn(origin, icon);
+  };
+  const promise = (async () => {
+    await Promise.resolve();
+    try {
+      if (reuseCached && await hasAsset(url.origin)) return;
+      emitStatus(`正在获取 ${entry.name} 的图标…`);
+      let icon;
+      try {
+        icon = await downloadIcon(url, resolvedService, resolvedSize);
+      } catch {
+        throw new Error('未能获取图标。启动台会保留旧图标，或显示名称首字。');
+      }
+      await navigator.locks.request('launch-tab-entries', async () => {
+        if (!includesOrigin(await readEntries(), url.origin)) return;
+        await assetStore('readwrite', store => store.put(icon, url.origin));
+        iconChanges.postMessage(url.origin);
+        emitSaved(url.origin, icon);
+        emitStatus(`${entry.name} 的图标已存到本机。`);
+      });
+    } finally {
+      if (inFlight.get(url.origin) === record) inFlight.delete(url.origin);
+    }
+  })();
+  record.promise = promise;
+  inFlight.set(url.origin, record);
+  return promise;
 }
 
 export { fetchIcon, hasIconAccess, iconChanges, requestIconAccess };

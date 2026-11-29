@@ -136,7 +136,7 @@ body::before {
   opacity: .04;
 }
 main { position: relative; }
-#wallpaper { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+#wallpaper { position: fixed; inset: 0; overflow: hidden; pointer-events: none; contain: strict; transform: translateZ(0); }
 #wallpaper-image { position: absolute; inset: calc(-2 * var(--wallpaper-blur, 0px)); width: calc(100% + 4 * var(--wallpaper-blur, 0px)); height: calc(100% + 4 * var(--wallpaper-blur, 0px)); object-fit: cover; filter: blur(var(--wallpaper-blur, 0px)); }
 #wallpaper + main .tile-name, #wallpaper + main #folder-name { text-shadow: 0 1px 4px #000, 0 1px 8px #000; }
 [hidden] { display: none !important; }
@@ -201,11 +201,11 @@ button:disabled { opacity: .45; cursor: default; }
 #launch[data-folder] #grid { grid-template-columns: repeat(var(--grid-cols), minmax(0, 1fr)); justify-content: start; align-content: start; grid-template-rows: none; grid-auto-rows: minmax(clamp(56px, calc(76vh / var(--grid-rows) - var(--grid-gap)), 300px), auto); }
 #launch[data-folder] #pagination { margin-top: clamp(8px, 2vh, 18px); }
 #launch[data-folder] #empty { margin-top: 6px; max-width: 300px; }
-#grid.page-next { animation: page-next 240ms cubic-bezier(.2, .8, .3, 1) both; }
-#grid.page-prev { animation: page-prev 240ms cubic-bezier(.2, .8, .3, 1) both; }
+#grid.page-next { will-change: transform, opacity; animation: page-next 240ms cubic-bezier(.2, .8, .3, 1) both; }
+#grid.page-prev { will-change: transform, opacity; animation: page-prev 240ms cubic-bezier(.2, .8, .3, 1) both; }
 @keyframes page-next { from { opacity: 0; transform: translateX(30px); } to { opacity: 1; transform: none; } }
 @keyframes page-prev { from { opacity: 0; transform: translateX(-30px); } to { opacity: 1; transform: none; } }
-#grid li { min-width: 0; }
+#grid li { min-width: 0; contain: layout style; }
 #pagination { display: flex; align-items: center; justify-content: center; margin-top: clamp(10px, 2vh, 18px); }
 #page-dots { display: flex; gap: 2px; }
 .page-dot { display: grid; place-items: center; width: 18px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: none; }

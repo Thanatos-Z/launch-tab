@@ -1,16 +1,38 @@
 const gear = { id: 'settings', name: '设置' };
+const originCache = new Map();
 let database;
 
+function originOf(url) {
+  let origin = originCache.get(url);
+  if (!origin) {
+    origin = new URL(url).origin;
+    if (originCache.size >= 1000) originCache.clear();
+    originCache.set(url, origin);
+  }
+  return origin;
+}
+
 function openDB() {
-  database ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open('launch-tab', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('icons');
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  }).catch(error => {
-    database = undefined;
-    throw error;
-  });
+  if (!database) {
+    const pending = new Promise((resolve, reject) => {
+      const request = indexedDB.open('launch-tab', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('icons');
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onclose = () => { if (database === pending) database = undefined; };
+        db.onversionchange = () => {
+          db.close();
+          if (database === pending) database = undefined;
+        };
+        resolve(db);
+      };
+      request.onerror = () => reject(request.error);
+    }).catch(error => {
+      if (database === pending) database = undefined;
+      throw error;
+    });
+    database = pending;
+  }
   return database;
 }
 
@@ -41,6 +63,38 @@ async function getAssets(keys) {
       };
     }
     transaction.oncomplete = () => resolve(result);
+    transaction.onabort = () => reject(transaction.error);
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+async function hasAsset(key) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('icons', 'readonly');
+    const request = transaction.objectStore('icons').getKey(key);
+    transaction.oncomplete = () => resolve(request.result !== undefined);
+    transaction.onabort = () => reject(transaction.error);
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+async function getAllBlobAssets() {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('icons', 'readonly');
+    const store = transaction.objectStore('icons');
+    const keysReq = store.getAllKeys();
+    const valuesReq = store.getAll();
+    transaction.oncomplete = () => {
+      const assets = {};
+      const keys = keysReq.result;
+      const values = valuesReq.result;
+      for (let i = 0; i < keys.length; i++) {
+        if (values[i] instanceof Blob) assets[keys[i]] = values[i];
+      }
+      resolve(assets);
+    };
     transaction.onabort = () => reject(transaction.error);
     transaction.onerror = () => reject(transaction.error);
   });
@@ -101,8 +155,7 @@ async function seedEntries() {
   }
 }
 
-async function readEntries() {
-  const stored = (await chrome.storage.local.get('entries')).entries;
+async function ensureEntries(stored) {
   if (Array.isArray(stored)) return stored;
   const seeded = await seedEntries();
   const entries = seeded.length ? [...seeded, gear] : [gear];
@@ -110,8 +163,12 @@ async function readEntries() {
   return entries;
 }
 
-function includesOrigin(list, origin) {
-  return list.some(entry => entry.url && new URL(entry.url).origin === origin);
+async function readEntries() {
+  return ensureEntries((await chrome.storage.local.get('entries')).entries);
 }
 
-export { assetStore, gear, getAssetKeys, getAssets, includesOrigin, readEntries, sanitizeEntries, seedEntries };
+function includesOrigin(list, origin) {
+  return list.some(entry => entry.url && originOf(entry.url) === origin);
+}
+
+export { assetStore, ensureEntries, gear, getAllBlobAssets, getAssetKeys, getAssets, hasAsset, includesOrigin, originOf, readEntries, sanitizeEntries, seedEntries };

@@ -4,31 +4,46 @@ const byId = id => document.getElementById(id);
 const wallpaperChanges = new BroadcastChannel('launch-tab-wallpaper');
 const wallpaperImage = byId('wallpaper-image');
 const wallpaperKey = 'wallpaper';
+const wallpaperBox = byId('wallpaper');
 let wallpaperURL;
+let currentImageId;
+let currentImageBlob;
 let savedWallpaper = {};
+
+if (wallpaperImage) wallpaperImage.decoding = 'async';
 
 let syncControls = () => {};
 
+function syncThumb() {
+  const thumb = byId('wallpaper-thumb');
+  if (!thumb) return;
+  thumb.hidden = !wallpaperURL;
+  if (wallpaperURL && thumb.src !== wallpaperURL) thumb.src = wallpaperURL;
+  else if (!wallpaperURL) thumb.removeAttribute('src');
+}
+
 function applyWallpaper(value = {}) {
   savedWallpaper = value;
-  const { color, blur = 0, image, fit = 'cover' } = value;
+  const { color, blur = 0, image, imageId, fit = 'cover' } = value;
   syncControls(value);
   if (color) document.body.style.setProperty('--wallpaper-color', color);
   else document.body.style.removeProperty('--wallpaper-color');
   document.body.style.setProperty('--wallpaper-blur', `${blur}px`);
   wallpaperImage.style.objectFit = fit === 'contain' ? 'contain' : 'cover';
-  const oldURL = wallpaperURL;
-  wallpaperURL = image ? URL.createObjectURL(image) : undefined;
-  if (wallpaperURL) wallpaperImage.src = wallpaperURL;
-  else wallpaperImage.removeAttribute('src');
-  byId('wallpaper').hidden = !wallpaperURL;
-  const thumb = byId('wallpaper-thumb');
-  if (thumb) {
-    thumb.hidden = !wallpaperURL;
-    if (wallpaperURL) thumb.src = wallpaperURL;
-    else thumb.removeAttribute('src');
+  const imageChanged = image
+    ? (imageId ? imageId !== currentImageId || !wallpaperURL : image !== currentImageBlob)
+    : Boolean(wallpaperURL || currentImageId || currentImageBlob);
+  if (imageChanged) {
+    currentImageId = image ? imageId : undefined;
+    currentImageBlob = image || undefined;
+    const oldURL = wallpaperURL;
+    wallpaperURL = image ? URL.createObjectURL(image) : undefined;
+    if (wallpaperURL) wallpaperImage.src = wallpaperURL;
+    else wallpaperImage.removeAttribute('src');
+    wallpaperBox.hidden = !wallpaperURL;
+    if (oldURL) URL.revokeObjectURL(oldURL);
   }
-  if (oldURL) URL.revokeObjectURL(oldURL);
+  syncThumb();
 }
 
 async function resizeWallpaper(file) {
@@ -58,9 +73,12 @@ async function updateWallpaper(makePatch) {
   feedback.textContent = '';
   try {
     const patch = await makePatch();
+    const nextPatch = 'image' in patch
+      ? { ...patch, imageId: patch.image ? crypto.randomUUID() : null }
+      : patch;
     await navigator.locks.request('launch-tab-wallpaper', async () => {
       const current = await assetStore('readonly', store => store.get(wallpaperKey));
-      const next = { ...current, ...patch };
+      const next = { ...current, ...nextPatch };
       await assetStore('readwrite', store => store.put(next, wallpaperKey));
       applyWallpaper(next);
     });
@@ -75,7 +93,7 @@ async function updateWallpaper(makePatch) {
 
 async function loadWallpaper() {
   try {
-    await navigator.locks.request('launch-tab-wallpaper', async () => {
+    await navigator.locks.request('launch-tab-wallpaper', { mode: 'shared' }, async () => {
       applyWallpaper(await assetStore('readonly', store => store.get(wallpaperKey)));
     });
   } catch {
@@ -99,6 +117,7 @@ export function bindWallpaperControls() {
     removeBackground.hidden = !image;
   };
   syncControls(savedWallpaper);
+  syncThumb();
   backgroundColor.onchange = () => updateWallpaper(() => ({ color: backgroundColor.value }));
   backgroundBlur.oninput = () => { byId('blur-value').value = backgroundBlur.value; };
   backgroundBlur.onchange = () => updateWallpaper(() => ({ blur: backgroundBlur.valueAsNumber }));
@@ -112,4 +131,13 @@ export function bindWallpaperControls() {
 }
 
 wallpaperChanges.onmessage = loadWallpaper;
+window.addEventListener('pagehide', event => {
+  if (event.persisted) return;
+  if (wallpaperURL) {
+    URL.revokeObjectURL(wallpaperURL);
+    wallpaperURL = undefined;
+    currentImageId = undefined;
+    currentImageBlob = undefined;
+  }
+});
 loadWallpaper();

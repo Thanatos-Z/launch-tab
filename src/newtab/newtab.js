@@ -1,5 +1,5 @@
 import { askAction } from './dialog.js';
-import { assetStore, gear, getAssetKeys, getAssets, includesOrigin, readEntries } from './storage.js';
+import { assetStore, ensureEntries, gear, getAssetKeys, getAssets, includesOrigin, originOf, readEntries } from './storage.js';
 import { fetchIcon, hasIconAccess, iconChanges } from './icons.js';
 import {
   bindDrag,
@@ -19,6 +19,19 @@ const byId = id => document.getElementById(id);
 const grid = byId('grid');
 const launch = byId('launch');
 const launchStatus = byId('launch-status');
+const folderBackdrop = byId('folder-backdrop');
+const folderBar = byId('folder-bar');
+const folderName = byId('folder-name');
+const folderShell = byId('folder-shell');
+const pagination = byId('pagination');
+const pageDots = byId('page-dots');
+const emptyHint = byId('empty');
+const gearTemplate = byId('gear');
+const EMPTY_LIST = Object.freeze([]);
+const PREF_KEYS = Object.keys(DEFAULT_PREFS);
+const scheduleIdle = window.requestIdleCallback
+  ? fn => window.requestIdleCallback(fn, { timeout: 1500 })
+  : fn => setTimeout(fn, 250);
 const statusTimer = new MutationObserver(() => {
   // 所有来源（菜单、编辑器、自动取图）共用一个短暂提示，1 秒后自动清空。
   clearTimeout(statusTimer.timer);
@@ -29,6 +42,8 @@ statusTimer.observe(launchStatus, { childList: true, characterData: true, subtre
 const launcherMenu = byId('launcher-menu');
 let pageSize = 28;
 let prefs = readPrefs();
+let prefsHydrated = false;
+const pendingPrefChanges = {};
 const colorScheme = window.matchMedia?.('(prefers-color-scheme: light)');
 colorScheme?.addEventListener?.('change', () => {
   if (prefs.theme === 'system') applyPrefs(prefs);
@@ -37,18 +52,45 @@ let currentPage = 0;
 let rootPage = 0;
 let folderId;
 let entries = [gear];
+let entryById = new Map([[gear.id, gear]]);
+let rootEntries = [gear];
+let folderEntries = new Map();
+let folderPreviews = new Map();
 let generation = 0;
 let ownEntriesWrite = 0;
 const iconURLs = new Map();
-const originCache = new Map();
 
-function originOf(url) {
-  let origin = originCache.get(url);
-  if (!origin) {
-    origin = new URL(url).origin;
-    originCache.set(url, origin);
+function setEntries(next) {
+  entries = next;
+  const nextById = new Map();
+  const nextRoot = [];
+  const nextFolderEntries = new Map();
+  const nextFolderPreviews = new Map();
+  for (const entry of next) {
+    nextById.set(entry.id, entry);
+    if (!entry.folderId) {
+      nextRoot.push(entry);
+    } else {
+      let list = nextFolderEntries.get(entry.folderId);
+      if (!list) {
+        list = [];
+        nextFolderEntries.set(entry.folderId, list);
+      }
+      list.push(entry);
+      if (entry.url) {
+        let preview = nextFolderPreviews.get(entry.folderId);
+        if (!preview) {
+          preview = [];
+          nextFolderPreviews.set(entry.folderId, preview);
+        }
+        if (preview.length < 9) preview.push(entry);
+      }
+    }
   }
-  return origin;
+  entryById = nextById;
+  rootEntries = nextRoot;
+  folderEntries = nextFolderEntries;
+  folderPreviews = nextFolderPreviews;
 }
 
 function showIcon(icon, url) {
@@ -66,9 +108,17 @@ function resetIconURLs() {
 
 function applyIconOrigin(origin, url) {
   if (!url) return;
-  for (const icon of grid.querySelectorAll('[data-origin]')) {
-    if (icon.dataset.origin === origin) showIcon(icon, url);
+  for (const icon of grid.querySelectorAll(`[data-origin="${CSS.escape(origin)}"]`)) {
+    showIcon(icon, url);
   }
+}
+
+function setIconBlob(origin, blob) {
+  const previous = iconURLs.get(origin);
+  const url = URL.createObjectURL(blob);
+  iconURLs.set(origin, url);
+  applyIconOrigin(origin, url);
+  if (previous) URL.revokeObjectURL(previous);
 }
 
 async function refreshIconOrigin(origin) {
@@ -78,22 +128,17 @@ async function refreshIconOrigin(origin) {
     renderGrid();
     return;
   }
-  const previous = iconURLs.get(origin);
-  if (previous) {
-    URL.revokeObjectURL(previous);
-    iconURLs.delete(origin);
-  }
   const blob = await assetStore('readonly', store => store.get(origin)).catch(() => null);
   if (!blob) {
+    const previous = iconURLs.get(origin);
+    if (previous) {
+      URL.revokeObjectURL(previous);
+      iconURLs.delete(origin);
+    }
     renderGrid();
     return;
   }
-  let url = iconURLs.get(origin);
-  if (!url) {
-    url = URL.createObjectURL(blob);
-    iconURLs.set(origin, url);
-  }
-  applyIconOrigin(origin, url);
+  setIconBlob(origin, blob);
 }
 
 async function changeEntries(update, oldOrigin) {
@@ -126,35 +171,46 @@ async function changeEntries(update, oldOrigin) {
 }
 
 function showEntries(next) {
-  entries = next;
+  setEntries(next);
   renderGrid();
 }
 
 function scopedEntries() {
-  return entries.filter(entry => entry.folderId === folderId);
+  return folderId ? (folderEntries.get(folderId) ?? EMPTY_LIST) : rootEntries;
 }
 
-function collectOrigins(list, source = entries) {
+function collectOrigins(list, source) {
   const origins = new Set();
-  const folderIds = new Set();
+  if (source) {
+    const folderIds = new Set();
+    for (const entry of list) {
+      if (entry.url) origins.add(originOf(entry.url));
+      else if (entry.folder) folderIds.add(entry.id);
+    }
+    if (folderIds.size) {
+      const counts = new Map();
+      for (const item of source) {
+        if (!item.folderId || !folderIds.has(item.folderId) || !item.url) continue;
+        const count = counts.get(item.folderId) ?? 0;
+        if (count >= 9) continue;
+        counts.set(item.folderId, count + 1);
+        origins.add(originOf(item.url));
+      }
+    }
+    return [...origins];
+  }
   for (const entry of list) {
     if (entry.url) origins.add(originOf(entry.url));
-    else if (entry.folder) folderIds.add(entry.id);
-  }
-  if (folderIds.size) {
-    const counts = new Map();
-    for (const item of source) {
-      if (!item.folderId || !folderIds.has(item.folderId) || !item.url) continue;
-      const count = counts.get(item.folderId) ?? 0;
-      if (count >= 9) continue;
-      counts.set(item.folderId, count + 1);
-      origins.add(originOf(item.url));
+    else if (entry.folder) {
+      for (const child of folderPreviews.get(entry.id) ?? EMPTY_LIST) {
+        origins.add(originOf(child.url));
+      }
     }
   }
   return [...origins];
 }
 
-async function cacheIcons(list, source = entries) {
+async function cacheIcons(list, source) {
   const missing = collectOrigins(list, source).filter(origin => !iconURLs.has(origin));
   if (!missing.length) return;
   const blobs = await getAssets(missing).catch(() => new Map());
@@ -168,27 +224,34 @@ let openTimer;
 let closeTimer;
 let closeCleanup;
 let backdropTimer;
+let folderBoundsCache = null;
+const clearFolderBounds = () => { folderBoundsCache = null; };
+window.addEventListener('resize', clearFolderBounds, { passive: true });
+window.addEventListener('scroll', clearFolderBounds, { passive: true });
 async function openFolder(id) {
   clearTimeout(openTimer);
   clearTimeout(closeTimer);
   clearTimeout(backdropTimer);
   closeCleanup?.();
   closeCleanup = undefined;
-  const backdrop = byId('folder-backdrop');
-  backdrop.classList.remove('backdrop-leaving');
+  folderBoundsCache = null;
+  folderBackdrop.classList.remove('backdrop-leaving');
   launch.classList.remove('folder-opening', 'folder-closing');
   if (!folderId && id) rootPage = currentPage;
   folderId = id;
   currentPage = id ? 0 : rootPage;
   if (id) {
     // 先把面板里的图标从本地读进缓存，动画期间不再替换图标，避免闪一下。
-    await cacheIcons(entries.filter(entry => entry.folderId === id));
+    await cacheIcons(folderEntries.get(id) ?? EMPTY_LIST);
   }
   renderGrid();
   if (id) {
-    void byId('folder-shell').offsetWidth;
+    void folderShell.offsetWidth;
     launch.classList.add('folder-opening');
-    openTimer = setTimeout(() => launch.classList.remove('folder-opening'), 480);
+    openTimer = setTimeout(() => {
+      launch.classList.remove('folder-opening');
+      folderBoundsCache = null;
+    }, 480);
     launch.focus({ preventScroll: true });
   } else {
     launch.focus();
@@ -208,7 +271,6 @@ function closeFolder() {
   }
   launch.classList.remove('folder-opening');
   launch.classList.add('folder-closing');
-  const shell = byId('folder-shell');
   let finished = false;
   const finish = () => {
     if (finished) return;
@@ -221,23 +283,22 @@ function closeFolder() {
     launch.classList.remove('folder-closing', 'folder-opening');
     renderGrid({ hideBackdrop: false });
     launch.focus({ preventScroll: true });
-    const backdrop = byId('folder-backdrop');
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      backdrop.classList.add('backdrop-leaving');
+      folderBackdrop.classList.add('backdrop-leaving');
       backdropTimer = setTimeout(() => {
-        backdrop.hidden = true;
-        backdrop.classList.remove('backdrop-leaving');
+        folderBackdrop.hidden = true;
+        folderBackdrop.classList.remove('backdrop-leaving');
       }, 160);
     }));
   };
   // 等动画完整播完，避免计时器提前截断；动画被系统关闭时由回退计时器收尾。
   const onEnd = event => {
-    if (event.target === shell) finish();
+    if (event.target === folderShell) finish();
   };
-  shell.addEventListener('animationend', onEnd);
+  folderShell.addEventListener('animationend', onEnd);
   closeCleanup = () => {
     finished = true;
-    shell.removeEventListener('animationend', onEnd);
+    folderShell.removeEventListener('animationend', onEnd);
     clearTimeout(closeTimer);
   };
   closeTimer = setTimeout(finish, 240);
@@ -249,6 +310,7 @@ function pageCount() {
 
 let pageAnimTimer;
 function animatePage(direction) {
+  if (prefersCalmMotion()) return;
   grid.classList.remove('page-next', 'page-prev');
   void grid.offsetWidth;
   grid.classList.add(direction > 0 ? 'page-next' : 'page-prev');
@@ -266,59 +328,83 @@ function goToPage(index) {
 }
 
 function renderDots(count) {
-  byId('pagination').hidden = count === 1 || !prefs.showDots;
-  const dots = byId('page-dots');
-  if (dots.children.length !== count) {
-    dots.replaceChildren(...Array.from({ length: count }, (_, index) => {
+  pagination.hidden = count === 1 || !prefs.showDots;
+  if (pageDots.children.length !== count) {
+    const fragment = document.createDocumentFragment();
+    for (let index = 0; index < count; index++) {
       const dot = document.createElement('button');
       dot.type = 'button';
       dot.className = 'page-dot';
-      dot.onclick = () => goToPage(index);
-      return dot;
-    }));
+      dot.dataset.page = String(index);
+      dot.setAttribute('aria-label', `第 ${index + 1} 页`);
+      fragment.append(dot);
+    }
+    pageDots.replaceChildren(fragment);
   }
-  [...dots.children].forEach((dot, index) => {
-    dot.classList.toggle('active', index === currentPage);
-    dot.setAttribute('aria-label', `第 ${index + 1} 页`);
-    if (index === currentPage) dot.setAttribute('aria-current', 'page');
+  const dots = pageDots.children;
+  for (let index = 0; index < dots.length; index++) {
+    const dot = dots[index];
+    const active = index === currentPage;
+    dot.classList.toggle('active', active);
+    if (active) dot.setAttribute('aria-current', 'page');
     else dot.removeAttribute('aria-current');
-  });
+  }
 }
+
+pageDots.addEventListener('click', event => {
+  const dot = event.target.closest('.page-dot');
+  if (!dot) return;
+  goToPage(Number(dot.dataset.page));
+});
 
 // 只有点中图标本身才算点中磁贴；键盘触发的 click（detail 0）始终放行
 const onIcon = event => Boolean(event.target.closest('.icon')) || event.detail === 0;
 
+grid.addEventListener('click', event => {
+  const tile = event.target.closest('.tile');
+  if (!tile) return;
+  if (!onIcon(event)) {
+    event.preventDefault();
+    return;
+  }
+  const entry = entryById.get(tile.dataset.tile);
+  if (!entry) return;
+  if (entry.url) {
+    if (!iconURLs.has(originOf(entry.url))) openWithIcon(event, entry);
+  } else if (entry.folder) {
+    openFolder(entry.id);
+  } else {
+    import('./settings/settings.js')
+      .then(({ openSettings }) => openSettings())
+      .catch(error => { launchStatus.textContent = error.message; });
+  }
+});
+
 function renderGrid({ hideBackdrop = true } = {}) {
   generation++;
-  const folder = folderId ? entries.find(entry => entry.id === folderId && entry.folder) : undefined;
+  folderBoundsCache = null;
+  const maybeFolder = folderId ? entryById.get(folderId) : undefined;
+  const folder = maybeFolder?.folder ? maybeFolder : undefined;
   if (folderId && !folder) {
     folderId = undefined;
     currentPage = rootPage;
   }
-  const scoped = [];
-  const folderChildren = new Map();
-  for (const entry of entries) {
-    if (entry.folderId === folderId) scoped.push(entry);
-    if (entry.folderId && entry.url) {
-      let list = folderChildren.get(entry.folderId);
-      if (!list) {
-        list = [];
-        folderChildren.set(entry.folderId, list);
-      }
-      if (list.length < 9) list.push(entry);
-    }
-  }
-  byId('folder-bar').hidden = !folder;
-  byId('folder-backdrop').hidden = !folder && hideBackdrop;
-  byId('folder-name').value = folder?.name ?? '';
+  const scoped = scopedEntries();
+  folderBar.hidden = !folder;
+  folderBackdrop.hidden = !folder && hideBackdrop;
+  folderName.value = folder?.name ?? '';
   launch.toggleAttribute('data-folder', Boolean(folder));
   const count = Math.max(1, Math.ceil(scoped.length / pageSize));
   currentPage = Math.max(0, Math.min(currentPage, count - 1));
   renderDots(count);
-  const pageEntries = scoped.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  const start = currentPage * pageSize;
+  const end = Math.min(scoped.length, start + pageSize);
   const focused = document.activeElement?.dataset.tile;
   const uncached = [];
-  grid.replaceChildren(...pageEntries.map(entry => {
+  const fragment = document.createDocumentFragment();
+  const openNewTab = prefs.iconTarget === 'newtab';
+  for (let i = start; i < end; i++) {
+    const entry = scoped[i];
     const item = document.createElement('li');
     const tile = document.createElement(entry.url ? 'a' : 'button');
     tile.className = 'tile';
@@ -330,13 +416,10 @@ function renderGrid({ hideBackdrop = true } = {}) {
     icon.setAttribute('aria-hidden', 'true');
     if (entry.url) {
       tile.href = entry.url;
-      if (prefs.iconTarget === 'newtab') {
+      if (openNewTab) {
         tile.target = '_blank';
         tile.rel = 'noopener';
       }
-      tile.addEventListener('click', event => {
-        if (!onIcon(event)) event.preventDefault();
-      });
       const origin = originOf(entry.url);
       icon.dataset.origin = origin;
       const cached = iconURLs.get(origin);
@@ -345,13 +428,11 @@ function renderGrid({ hideBackdrop = true } = {}) {
       } else {
         icon.textContent = Array.from(entry.name)[0].toLocaleUpperCase();
         uncached.push({ icon, origin });
-        tile.addEventListener('click', event => openWithIcon(event, entry));
       }
     } else if (entry.folder) {
       tile.type = 'button';
-      tile.onclick = event => { if (onIcon(event)) openFolder(entry.id); };
       icon.classList.add('folder');
-      for (const child of folderChildren.get(entry.id) ?? []) {
+      for (const child of folderPreviews.get(entry.id) ?? EMPTY_LIST) {
         const mini = document.createElement('span');
         mini.className = 'icon mini';
         const origin = originOf(child.url);
@@ -367,15 +448,8 @@ function renderGrid({ hideBackdrop = true } = {}) {
       }
     } else {
       tile.type = 'button';
-      tile.onclick = event => {
-        if (onIcon(event)) {
-          import('./settings/settings.js')
-            .then(({ openSettings }) => openSettings())
-            .catch(error => { launchStatus.textContent = error.message; });
-        }
-      };
       icon.classList.add('gear');
-      icon.append(byId('gear').content.cloneNode(true));
+      icon.append(gearTemplate.content.cloneNode(true));
     }
     tile.draggable = false;
     const label = document.createElement('span');
@@ -383,11 +457,11 @@ function renderGrid({ hideBackdrop = true } = {}) {
     label.textContent = entry.name;
     tile.append(icon, label);
     item.append(tile);
-    return item;
-  }));
-  const empty = byId('empty');
-  empty.hidden = folder ? scoped.length !== 0 : scoped.length !== 1;
-  empty.textContent = folder ? '这个文件夹是空的。可在空白处右键添加图标。' : '在空白处双指点按或右键，选择「添加图标」。键盘可按 Shift + F10。';
+    fragment.append(item);
+  }
+  grid.replaceChildren(fragment);
+  emptyHint.hidden = folder ? scoped.length !== 0 : scoped.length !== 1;
+  emptyHint.textContent = folder ? '这个文件夹是空的。可在空白处右键添加图标。' : '在空白处双指点按或右键，选择「添加图标」。键盘可按 Shift + F10。';
   if (focused) grid.querySelector(`[data-tile="${CSS.escape(focused)}"]`)?.focus();
   if (uncached.length) {
     const current = generation;
@@ -599,9 +673,14 @@ function renderEngineMark(engine) {
   engineButton.replaceChildren(mark);
 }
 
+let renderedEngineSignature = '';
 function renderSearchEngine() {
-  const engine = searchEngines[searchEngine] ?? searchEngines.google;
-  engineButton.dataset.engine = searchEngines[searchEngine] ? searchEngine : 'google';
+  const id = searchEngines[searchEngine] ? searchEngine : 'google';
+  const engine = searchEngines[id];
+  const signature = `${id}|${engine.name}|${engine.icon ?? ''}`;
+  if (signature === renderedEngineSignature) return;
+  renderedEngineSignature = signature;
+  engineButton.dataset.engine = id;
   engineButton.title = `切换搜索引擎（当前 ${engine.name}）`;
   engineButton.setAttribute('aria-label', `切换搜索引擎，当前 ${engine.name}`);
   if (!engine.icon) {
@@ -616,7 +695,6 @@ function renderSearchEngine() {
   icon.src = engine.icon;
   engineButton.replaceChildren(icon);
 }
-renderSearchEngine();
 engineButton.onclick = async () => {
   const keys = Object.keys(searchEngines);
   searchEngine = keys[(keys.indexOf(searchEngine) + 1) % keys.length];
@@ -646,7 +724,7 @@ searchForm.onsubmit = event => {
   }
 };
 
-byId('folder-backdrop').onclick = () => {
+folderBackdrop.onclick = () => {
   if (folderId) closeFolder();
 };
 document.addEventListener('keydown', event => {
@@ -659,7 +737,6 @@ async function saveFolderName(id, name) {
   await changeEntries(items => items.map(item => item.id === id ? { ...item, name } : item));
 }
 
-const folderName = byId('folder-name');
 folderName.addEventListener('focus', () => {
   setTimeout(() => folderName.select(), 0);
 });
@@ -670,14 +747,14 @@ folderName.addEventListener('keydown', event => {
   } else if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();
-    const folder = entries.find(entry => entry.id === folderId && entry.folder);
-    folderName.value = folder?.name ?? '';
+    const folder = folderId ? entryById.get(folderId) : undefined;
+    folderName.value = folder?.folder ? folder.name : '';
     folderName.blur();
   }
 });
 folderName.addEventListener('change', async () => {
-  const folder = entries.find(entry => entry.id === folderId && entry.folder);
-  if (!folder) return;
+  const folder = folderId ? entryById.get(folderId) : undefined;
+  if (!folder?.folder) return;
   const name = folderName.value.trim().slice(0, 120);
   if (!name) {
     folderName.value = folder.name;
@@ -712,7 +789,10 @@ function getIcon(entry, access, reuseCached) {
   return fetchIcon(entry, {
     access,
     reuseCached,
-    onSaved: origin => { refreshIconOrigin(origin); },
+    onSaved: (origin, blob) => {
+      if (blob) setIconBlob(origin, blob);
+      else refreshIconOrigin(origin);
+    },
     onStatus: text => { launchStatus.textContent = text; }
   });
 }
@@ -727,8 +807,15 @@ async function openWithIcon(event, entry) {
   if (prefs.iconTarget === 'newtab') {
     // 同步打开，避免 await 之后丢失用户手势被拦截；图标在后台补。
     window.open(url, '_blank', 'noopener');
-    fetchIcon(entry, { access: hasIconAccess(), reuseCached: true, onStatus() {}, onSaved: origin => { refreshIconOrigin(origin); } })
-      .catch(() => {});
+    fetchIcon(entry, {
+      access: hasIconAccess(),
+      reuseCached: true,
+      onStatus() {},
+      onSaved: (origin, blob) => {
+        if (blob) setIconBlob(origin, blob);
+        else refreshIconOrigin(origin);
+      }
+    }).catch(() => {});
     return;
   }
   await Promise.race([
@@ -743,7 +830,9 @@ async function ensureIcons() {
   if (autoFetching) return;
   autoFetching = true;
   try {
-    const { autoIcons, iconsRefresh, autoIconsEvery, iconAutoFetchAt } = await chrome.storage.local.get(['autoIcons', 'iconsRefresh', 'autoIconsEvery', 'iconAutoFetchAt']);
+    const { autoIcons, iconsRefresh, autoIconsEvery, iconAutoFetchAt } = await chrome.storage.local.get([
+      'autoIcons', 'iconsRefresh', 'autoIconsEvery', 'iconAutoFetchAt'
+    ]);
     if (iconsRefresh) await chrome.storage.local.remove('iconsRefresh');
     if (autoIcons !== true && !iconsRefresh) return;
     if (!await hasIconAccess()) return;
@@ -765,34 +854,33 @@ async function ensureIcons() {
       await chrome.storage.local.set({ iconAutoFetchAt: Date.now() });
       await new Promise(resolve => setTimeout(resolve, 1000 + Math.random() * 359000));
     }
-    const queue = [...missing];
-    const savedOrigins = new Set();
+    const { iconQuality, iconService } = await chrome.storage.local.get(['iconQuality', 'iconService']);
+    const quality = Number(iconQuality);
+    const targetSize = [128, 256, 512].includes(quality) ? quality : 256;
+    const allowService = iconService !== false;
+    const access = Promise.resolve(true);
+    let cursor = 0;
     const worker = async () => {
-      while (queue.length) {
-        const entry = queue.shift();
+      while (cursor < missing.length) {
+        const entry = missing[cursor++];
         try {
           await fetchIcon(entry, {
-            access: Promise.resolve(true),
+            access,
             reuseCached: true,
+            targetSize,
+            allowService,
             onStatus() {},
-            onSaved(origin) { if (origin) savedOrigins.add(origin); }
+            onSaved(origin, blob) {
+              if (origin && blob) setIconBlob(origin, blob);
+            }
           });
         } catch {
           continue;
         }
       }
     };
-    await Promise.all([worker(), worker(), worker()]);
-    if (savedOrigins.size) {
-      const blobs = await getAssets(savedOrigins).catch(() => new Map());
-      for (const [origin, blob] of blobs) {
-        const previous = iconURLs.get(origin);
-        if (previous) URL.revokeObjectURL(previous);
-        const url = URL.createObjectURL(blob);
-        iconURLs.set(origin, url);
-        applyIconOrigin(origin, url);
-      }
-    }
+    const concurrency = Math.min(3, missing.length);
+    await Promise.all(Array.from({ length: concurrency }, worker));
   } catch {
     // 自动补图失败时保留名称首字，手动点「获取图标」仍可重试。
   } finally {
@@ -816,26 +904,37 @@ function settleTile(id, point) {
 
 bindDrag(grid, {
   locked: () => prefs.lockLayout,
-  folderOf: id => entries.find(entry => entry.id === id)?.folderId ?? null,
+  folderOf: id => entryById.get(id)?.folderId ?? null,
   settle: settleTile,
   canGroup(sourceId, targetId) {
-    const source = entries.find(entry => entry.id === sourceId);
-    const target = entries.find(entry => entry.id === targetId);
-    return !folderId && source?.url && (target?.url || target?.folder);
+    if (folderId) return false;
+    const source = entryById.get(sourceId);
+    const target = entryById.get(targetId);
+    return Boolean(source?.url && (target?.url || target?.folder));
   },
   move,
   group: (source, target) => changeEntries(list => groupIcons(list, source, target)),
-  folderExit: byId('folder-backdrop'),
+  folderExit: folderBackdrop,
   refresh: renderGrid,
   isInFolder: () => Boolean(folderId),
   shouldExitFolder(x, y) {
     if (!folderId) return false;
+    const opening = launch.classList.contains('folder-opening');
+    if (opening) folderBoundsCache = null;
+    const bounds = opening
+      ? { shell: folderShell.getBoundingClientRect(), bar: folderBar.getBoundingClientRect() }
+      : (folderBoundsCache?.id === folderId ? folderBoundsCache : (folderBoundsCache = {
+          id: folderId,
+          shell: folderShell.getBoundingClientRect(),
+          bar: folderBar.getBoundingClientRect()
+        }));
     const pad = 14;
     const inside = rect => x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad;
-    return !inside(byId('folder-shell').getBoundingClientRect()) && !inside(byId('folder-bar').getBoundingClientRect());
+    return !inside(bounds.shell) && !inside(bounds.bar);
   },
   exitFolder() {
     if (!folderId) return false;
+    folderBoundsCache = null;
     const finish = () => {
       folderId = undefined;
       currentPage = rootPage;
@@ -846,16 +945,16 @@ bindDrag(grid, {
       return Promise.resolve(finish());
     }
     launch.classList.add('folder-closing');
-    byId('folder-backdrop').classList.add('backdrop-leaving');
+    folderBackdrop.classList.add('backdrop-leaving');
     return new Promise(resolve => {
       setTimeout(() => {
         launch.classList.remove('folder-closing');
-        byId('folder-backdrop').classList.remove('backdrop-leaving');
+        folderBackdrop.classList.remove('backdrop-leaving');
         resolve(finish());
       }, 200);
     });
   },
-  isFolder: id => entries.some(entry => entry.id === id && entry.folder),
+  isFolder: id => Boolean(entryById.get(id)?.folder),
   moveOutRelative: (id, target, after) => changeEntries(list => moveOutRelativeToList(list, id, target, after)),
   moveOutInto: (id, folder) => changeEntries(list => moveOutIntoList(list, id, folder)),
   moveOutToEnd: id => changeEntries(list => moveOutToEndList(list, id)),
@@ -868,10 +967,11 @@ bindDrag(grid, {
   },
   async moveOut(id, point) {
     const parent = folderId;
-    const entry = entries.find(item => item.id === id);
+    folderBoundsCache = null;
+    const entry = entryById.get(id);
     if (entry?.url) await cacheIcons([entry]);
     await changeEntries(list => moveOutOfFolder(list, id, parent));
-    const index = entries.filter(item => !item.folderId).findIndex(item => item.id === id);
+    const index = rootEntries.findIndex(item => item.id === id);
     if (index >= 0) rootPage = Math.floor(index / pageSize);
     openFolder();
     grid.querySelector(`[data-tile="${CSS.escape(id)}"]`)?.focus();
@@ -888,7 +988,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (ownEntriesWrite > 0) ownEntriesWrite--;
     else showEntries(changes.entries.newValue ?? [gear]);
   }
-  if (changes.showNames) applyNames(changes.showNames.newValue);
+  if (changes.showNames) {
+    applyNames(changes.showNames.newValue);
+    folderBoundsCache = null;
+  }
   if (changes.searchEngine && searchEngines[changes.searchEngine.newValue]) {
     searchEngine = changes.searchEngine.newValue;
     renderSearchEngine();
@@ -900,24 +1003,38 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (changes.iconsRefresh?.newValue) ensureIcons();
   if (changes.iconsResetAt) refreshIconOrigin('reset');
-  const prefKeys = Object.keys(DEFAULT_PREFS);
-  if (prefKeys.some(key => changes[key])) {
-    chrome.storage.local.get(prefKeys).then(values => {
-      prefs = readPrefs(values);
+  if (PREF_KEYS.some(key => changes[key])) {
+    folderBoundsCache = null;
+    if (!prefsHydrated) {
+      for (const key of PREF_KEYS) {
+        if (changes[key]) pendingPrefChanges[key] = changes[key].newValue;
+      }
+    } else {
+      const merged = { ...prefs };
+      for (const key of PREF_KEYS) {
+        if (changes[key]) merged[key] = changes[key].newValue;
+      }
+      prefs = readPrefs(merged);
       applyPrefs(prefs);
-      let needsRender = Boolean(changes.showDots || changes.iconTarget);
       const nextSize = pageSizeFor(prefs);
       if (nextSize !== pageSize) {
         pageSize = nextSize;
         currentPage = 0;
-        needsRender = true;
+        renderGrid();
+      } else if (changes.iconTarget) {
+        renderGrid();
+      } else if (changes.showDots) {
+        renderDots(pageCount());
       }
-      if (needsRender) renderGrid();
-    });
+    }
   }
 });
-Promise.all([readEntries(), chrome.storage.local.get(['showNames', 'searchEngine', 'customEngines', ...Object.keys(DEFAULT_PREFS)])]).then(async ([stored, saved]) => {
-  prefs = readPrefs(saved);
+window.addEventListener('pagehide', event => {
+  if (!event.persisted) resetIconURLs();
+});
+chrome.storage.local.get(['entries', 'showNames', 'searchEngine', 'customEngines', ...PREF_KEYS]).then(async saved => {
+  prefs = readPrefs({ ...saved, ...pendingPrefChanges });
+  prefsHydrated = true;
   applyPrefs(prefs);
   pageSize = pageSizeFor(prefs);
   applyNames(saved.showNames);
@@ -925,12 +1042,16 @@ Promise.all([readEntries(), chrome.storage.local.get(['showNames', 'searchEngine
   rebuildEngines();
   if (searchEngines[saved.searchEngine]) searchEngine = saved.searchEngine;
   renderSearchEngine();
+  const stored = await ensureEntries(saved.entries);
   const cleaned = collapseSmallFolders(stored);
   await cacheIcons(cleaned.filter(entry => !entry.folderId).slice(0, pageSize), cleaned);
   showEntries(cleaned);
   if (prefs.focusSearch && !prefs.hideSearch) searchInput.focus();
   if (cleaned !== stored) changeEntries(list => list).catch(() => {
     launchStatus.textContent = '文件夹整理未保存，请重新打开新标签页。';
+  });
+  scheduleIdle(() => {
+    cacheIcons(entries).catch(() => {});
   });
   setTimeout(ensureIcons, 1200);
 }).catch(() => {

@@ -1,6 +1,6 @@
 import { askAction } from '../dialog.js';
 import { iconChanges } from '../icons.js';
-import { assetStore, gear, sanitizeEntries, seedEntries } from '../storage.js';
+import { assetStore, gear, getAllBlobAssets, sanitizeEntries, seedEntries } from '../storage.js';
 
 const maxFileSize = 40 * 1024 * 1024;
 
@@ -21,27 +21,9 @@ async function mapBatched(items, batchSize, fn) {
   return results;
 }
 
-async function readAssets() {
-  const assets = {};
-  await assetStore('readonly', store => new Promise((resolve, reject) => {
-    const request = store.openCursor();
-    request.onsuccess = () => {
-      const cursor = request.result;
-      if (!cursor) {
-        resolve();
-        return;
-      }
-      if (cursor.value instanceof Blob) assets[cursor.key] = cursor.value;
-      cursor.continue();
-    };
-    request.onerror = () => reject(request.error);
-  }));
-  return assets;
-}
-
 async function exportBackup() {
   const { entries, showNames, nameHover } = await chrome.storage.local.get(['entries', 'showNames', 'nameHover']);
-  const assets = await readAssets();
+  const assets = await getAllBlobAssets();
   const encoded = Object.fromEntries(await mapBatched(
     Object.entries(assets),
     8,

@@ -81,17 +81,25 @@ export function moveOutOfFolder(list, id, folderId) {
 
 export function bindDrag(grid, { locked, canGroup, move, group, folderExit, moveOut, flipPage, crossPage, refresh, pageSize, isInFolder, shouldExitFolder, exitFolder, isFolder, folderOf, settle, moveOutRelative, moveOutInto, moveOutToEnd, onError }) {
   let gridRect = null;
-  const invalidateGridRect = () => { gridRect = null; };
-  window.addEventListener('resize', invalidateGridRect, { passive: true });
+  let hoverRect = null;
+  const invalidateRects = () => {
+    gridRect = null;
+    hoverRect = null;
+  };
+  const isPageFlipping = () => grid.classList.contains('page-next') || grid.classList.contains('page-prev');
+  window.addEventListener('resize', invalidateRects, { passive: true });
 
   const edgeAt = x => {
-    const box = (gridRect ??= grid.getBoundingClientRect());
+    const flipping = isPageFlipping();
+    if (flipping) gridRect = null;
+    const box = flipping ? grid.getBoundingClientRect() : (gridRect ??= grid.getBoundingClientRect());
     const zone = Math.min(110, box.width * .14);
     return x < box.left + zone ? -1 : x > box.right - zone ? 1 : 0;
   };
 
   // 空位换位置时，让其他图标从旧位置平滑滑到新位置。
   function shiftLayout(mutate) {
+    hoverRect = null;
     if (prefersCalmMotion()) {
       mutate();
       return;
@@ -108,13 +116,17 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
         if (running.id === 'shift') running.cancel();
       }
     }
+    // 读写分离：先集中测量所有新位置，再集中触发动画，避免循环内交替读写触发布局抖动。
+    const moves = [];
     for (const tile of tiles) {
       const previous = before.get(tile.dataset.tile);
       if (!previous) continue;
       const next = tile.getBoundingClientRect();
       const x = previous.left - next.left;
       const y = previous.top - next.top;
-      if (Math.abs(x) <= 0.5 && Math.abs(y) <= 0.5) continue;
+      if (Math.abs(x) > 0.5 || Math.abs(y) > 0.5) moves.push([tile, x, y]);
+    }
+    for (const [tile, x, y] of moves) {
       const animation = tile.animate?.(
         [{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }],
         { duration: 420, easing: 'cubic-bezier(.4, 0, .2, 1)' }
@@ -134,6 +146,7 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
   function clearHover() {
     if (hoverTile) delete hoverTile.dataset.drop;
     hoverTile = null;
+    hoverRect = null;
     clearTimeout(mergeTimer);
     mergeTimer = 0;
     if (hoverBackdrop) delete folderExit.dataset.drop;
@@ -151,7 +164,7 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
   }
 
   function endSession() {
-    gridRect = null;
+    invalidateRects();
     if (!session) return;
     session.ghost?.remove();
     session.tile.classList.remove('dragging');
@@ -166,7 +179,7 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
 
   function onPointerMove(event) {
     if (!session) return;
-    event.preventDefault();
+    if (session.moved) event.preventDefault();
     session.px = event.clientX;
     session.py = event.clientY;
     if (session.frame) return;
@@ -191,8 +204,11 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
       session.li = tile.closest('li');
       session.originNext = session.li?.nextElementSibling ?? null;
       session.li?.classList.add('drag-source');
+    } else if (px === session.lastPx && py === session.lastPy) {
+      return;
     }
-    session.ghost.style.transform = `translate3d(${px}px, ${py}px, 0) translate(-50%, -50%) scale(.92)`;
+    session.lastPx = px;
+    session.lastPy = py;
 
     if (session.fromFolder && !session.exited && shouldExitFolder?.(px, py)) {
       const result = exitFolder?.();
@@ -206,16 +222,20 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
           result.finally(() => {
             if (session !== currentSession) return;
             session.exitPromise = null;
-            gridRect = null;
+            invalidateRects();
+            session.lastPx = NaN;
             updateDrag();
           });
         } else {
           session.exitPromise = null;
-          gridRect = null;
+          invalidateRects();
         }
       }
     }
-    if (session.exitPromise) return;
+    if (session.exitPromise) {
+      session.ghost.style.transform = `translate3d(${px}px, ${py}px, 0) translate(-50%, -50%) scale(.92)`;
+      return;
+    }
 
     const direction = edgeAt(px);
     if (!direction) {
@@ -227,7 +247,7 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
         flipTimer = 0;
         if (!session?.moved) return;
         if (!flipPage(direction)) return;
-        gridRect = null;
+        invalidateRects();
         session.flipped = true;
         session.flipDirection = direction;
         clearHover();
@@ -268,12 +288,15 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
       if (target !== hoverTile) {
         if (hoverTile) delete hoverTile.dataset.drop;
         hoverTile = target;
+        hoverRect = null;
         clearTimeout(mergeTimer);
         mergeTimer = 0;
       }
       const lockedInto = target.dataset.drop === 'into';
       if (!lockedInto) {
-        const box = target.getBoundingClientRect();
+        const animating = isPageFlipping() || Boolean(target.getAnimations?.().some(a => a.id === 'shift'));
+        if (animating) hoverRect = null;
+        const box = animating ? target.getBoundingClientRect() : (hoverRect ??= target.getBoundingClientRect());
         const ratio = (px - box.left) / box.width;
         const targetIsFolder = Boolean(isFolder?.(target.dataset.tile));
         const inZone = targetIsFolder ? ratio > .2 && ratio < .8 : ratio > .3 && ratio < .7;
@@ -305,6 +328,7 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
     } else {
       clearHover();
     }
+    session.ghost.style.transform = `translate3d(${px}px, ${py}px, 0) translate(-50%, -50%) scale(.92)`;
   }
 
   async function onPointerUp(event) {
