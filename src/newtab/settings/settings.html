@@ -30,6 +30,7 @@
           <label class="list-row" for="theme-select"><span>主题</span><select id="theme-select"><option value="dark">深色</option><option value="light">浅色</option><option value="system">跟随系统</option></select></label>
           <label class="list-row" for="font-select"><span>字体大小</span><select id="font-select"><option value="small">小</option><option value="default">标准</option><option value="large">大</option></select></label>
           <label class="list-row" for="icon-radius"><span>图标形状</span><select id="icon-radius"><option value="rounded">圆角</option><option value="square">方形</option><option value="circle">圆形</option></select></label>
+          <label class="list-row"><span>图标悬停放大</span><input id="hover-scale" type="checkbox" role="switch"></label>
         </div>
       </section>
       <section id="layout-settings" aria-labelledby="layout-heading" hidden>
@@ -43,7 +44,13 @@
           <label class="list-row"><span>显示分页圆点</span><input id="show-dots" type="checkbox" role="switch"></label>
           <label class="list-row"><span>锁定布局</span><input id="lock-layout" type="checkbox" role="switch"></label>
         </div>
-        <p class="hint">每页最多 40 个入口；改变行列数会控制分页数量。锁定后不能拖拽排序。</p>
+        <h3 class="settings-subheading">Dock</h3>
+        <div class="settings-group">
+          <label class="list-row"><span>显示 Dock</span><input id="show-dock" type="checkbox" role="switch"></label>
+          <label class="list-row" for="dock-size"><span>Dock 图标大小</span><select id="dock-size"><option value="compact">紧凑</option><option value="standard">标准</option><option value="large">大</option></select></label>
+          <label class="list-row" for="dock-gap"><span>Dock 图标间距</span><select id="dock-gap"><option value="tight">紧凑</option><option value="normal">标准</option><option value="roomy">宽松</option></select></label>
+        </div>
+        <p class="hint">每页最多 40 个入口；改变行列数会控制分页数量。锁定后不能拖拽排序。Dock 图标是主页入口的快捷方式；关闭 Dock 后设置图标会回到主页。</p>
       </section>
       <section id="wallpaper-settings" aria-labelledby="wallpaper-heading" hidden>
         <h2 id="wallpaper-heading">背景</h2>
@@ -88,7 +95,7 @@
         <h2 id="backup-heading">备份</h2>
         <div class="settings-group">
           <div class="list-row">
-            <div class="row-copy"><strong>导出备份</strong><small>网址、文件夹、图标和背景图片</small></div>
+            <div class="row-copy"><strong>导出备份</strong><small>网址、文件夹、Dock、图标和背景图片</small></div>
             <button id="export-backup" class="secondary" type="button"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#download"/></svg>导出</button>
           </div>
           <div class="list-row">
@@ -99,6 +106,10 @@
         <p class="hint">移除扩展前先导出；恢复时用同一个扩展导入。现有数据会被备份内容替换。</p>
         <p id="backup-status" role="status"></p>
         <div class="settings-group stack">
+          <div class="list-row">
+            <div class="row-copy"><strong>清空 Dock</strong><small>只移除 Dock 里的快捷方式，不删除主页入口</small></div>
+            <button id="clear-dock" class="secondary" type="button">清空</button>
+          </div>
           <div class="list-row">
             <div class="row-copy"><strong>清空图标缓存</strong><small>保留网址，下次按需重新获取图标</small></div>
             <button id="clear-icons" class="secondary" type="button">清空</button>

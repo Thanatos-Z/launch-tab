@@ -1,5 +1,5 @@
 import { askAction } from './dialog.js';
-import { assetStore, ensureEntries, gear, getAssetKeys, getAssets, includesOrigin, originOf, readEntries } from './storage.js';
+import { assetStore, ensureEntries, gear, getAssetKeys, getAssets, includesOrigin, migrateDockData, originOf, sanitizeDockIds } from './storage.js';
 import { fetchIcon, hasIconAccess, iconChanges } from './icons.js';
 import {
   bindDrag,
@@ -9,7 +9,10 @@ import {
   moveOutOfFolder,
   moveOutRelative as moveOutRelativeToList,
   moveOutToEnd as moveOutToEndList,
+  pinToDock,
+  reorderDock,
   reorderIcons,
+  unpinFromDock,
   withoutFolder
 } from './ordering.js';
 import { BUILT_IN_ENGINES, DEFAULT_PREFS, applyNames, applyPrefs, pageSizeFor, prefersCalmMotion, readPrefs, usableTemplate } from './prefs.js';
@@ -17,6 +20,10 @@ import './settings/wallpaper.js';
 
 const byId = id => document.getElementById(id);
 const grid = byId('grid');
+const dockShell = byId('dock-shell');
+const dockSettings = byId('dock-settings');
+const dockDivider = byId('dock-divider');
+const dock = byId('dock');
 const launch = byId('launch');
 const launchStatus = byId('launch-status');
 const folderBackdrop = byId('folder-backdrop');
@@ -54,13 +61,25 @@ let folderId;
 let entries = [gear];
 let entryById = new Map([[gear.id, gear]]);
 let rootEntries = [gear];
+let dockIds = [];
+let dockIdSet = new Set();
+let dockEntries = [];
 let folderEntries = new Map();
 let folderPreviews = new Map();
 let generation = 0;
+let dockGeneration = 0;
 let ownEntriesWrite = 0;
+let ownDockWrite = 0;
 const iconURLs = new Map();
 
-function setEntries(next) {
+function setDockIds(nextDockIds) {
+  const cleanDockIds = sanitizeDockIds(nextDockIds, entryById);
+  dockIds = cleanDockIds;
+  dockIdSet = new Set(cleanDockIds);
+  dockEntries = prefs.showDock ? cleanDockIds.map(id => entryById.get(id)).filter(Boolean) : [];
+}
+
+function setEntries(next, nextDockIds = dockIds) {
   entries = next;
   const nextById = new Map();
   const nextRoot = [];
@@ -69,6 +88,7 @@ function setEntries(next) {
   for (const entry of next) {
     nextById.set(entry.id, entry);
     if (!entry.folderId) {
+      if (prefs.showDock && entry.id === gear.id) continue;
       nextRoot.push(entry);
     } else {
       let list = nextFolderEntries.get(entry.folderId);
@@ -91,6 +111,7 @@ function setEntries(next) {
   rootEntries = nextRoot;
   folderEntries = nextFolderEntries;
   folderPreviews = nextFolderPreviews;
+  setDockIds(nextDockIds);
 }
 
 function showIcon(icon, url) {
@@ -108,7 +129,7 @@ function resetIconURLs() {
 
 function applyIconOrigin(origin, url) {
   if (!url) return;
-  for (const icon of grid.querySelectorAll(`[data-origin="${CSS.escape(origin)}"]`)) {
+  for (const icon of launch.querySelectorAll(`[data-origin="${CSS.escape(origin)}"]`)) {
     showIcon(icon, url);
   }
 }
@@ -124,8 +145,12 @@ function setIconBlob(origin, blob) {
 async function refreshIconOrigin(origin) {
   if (!origin || origin === 'reset') {
     resetIconURLs();
-    await cacheIcons(scopedEntries().slice(currentPage * pageSize, (currentPage + 1) * pageSize));
+    await cacheIcons([
+      ...scopedEntries().slice(currentPage * pageSize, (currentPage + 1) * pageSize),
+      ...dockEntries
+    ]);
     renderGrid();
+    renderDock();
     return;
   }
   const blob = await assetStore('readonly', store => store.get(origin)).catch(() => null);
@@ -136,6 +161,7 @@ async function refreshIconOrigin(origin) {
       iconURLs.delete(origin);
     }
     renderGrid();
+    renderDock();
     return;
   }
   setIconBlob(origin, blob);
@@ -143,18 +169,31 @@ async function refreshIconOrigin(origin) {
 
 async function changeEntries(update, oldOrigin) {
   await navigator.locks.request('launch-tab-entries', async () => {
-    const previous = await readEntries();
+    const stored = await chrome.storage.local.get(['entries', 'dockIds']);
+    const previous = await ensureEntries(stored.entries);
     const next = collapseSmallFolders(update(previous));
+    const nextDockIds = sanitizeDockIds(stored.dockIds, next);
+    const dockChanged = Array.isArray(stored.dockIds)
+      && (nextDockIds.length !== stored.dockIds.length || nextDockIds.some((id, i) => id !== stored.dockIds[i]));
+    const payload = {};
     if (next !== previous) {
+      payload.entries = next;
       ownEntriesWrite++;
+    }
+    if (dockChanged) {
+      payload.dockIds = nextDockIds;
+      ownDockWrite++;
+    }
+    if (Object.keys(payload).length) {
       try {
-        await chrome.storage.local.set({ entries: next });
+        await chrome.storage.local.set(payload);
       } catch (error) {
-        ownEntriesWrite--;
+        if ('entries' in payload) ownEntriesWrite--;
+        if ('dockIds' in payload) ownDockWrite--;
         throw error;
       }
     }
-    showEntries(next);
+    showEntries(next, nextDockIds);
     if (oldOrigin && !includesOrigin(next, oldOrigin)) {
       try {
         await assetStore('readwrite', store => store.delete(oldOrigin));
@@ -170,9 +209,37 @@ async function changeEntries(update, oldOrigin) {
   });
 }
 
-function showEntries(next) {
-  setEntries(next);
+async function changeDockIds(update) {
+  await navigator.locks.request('launch-tab-entries', async () => {
+    const stored = await chrome.storage.local.get(['entries', 'dockIds']);
+    const currentEntries = await ensureEntries(stored.entries);
+    const previous = sanitizeDockIds(stored.dockIds, currentEntries);
+    const next = sanitizeDockIds(update(previous, currentEntries), currentEntries);
+    const changed = !Array.isArray(stored.dockIds)
+      || next.length !== stored.dockIds.length
+      || next.some((id, i) => id !== stored.dockIds[i]);
+    if (changed) {
+      ownDockWrite++;
+      try {
+        await chrome.storage.local.set({ dockIds: next });
+      } catch (error) {
+        ownDockWrite--;
+        throw error;
+      }
+    }
+    showDock(next);
+  });
+}
+
+function showEntries(next, nextDockIds = dockIds) {
+  setEntries(next, nextDockIds);
   renderGrid();
+  renderDock();
+}
+
+function showDock(nextDockIds) {
+  setDockIds(nextDockIds);
+  renderDock();
 }
 
 function scopedEntries() {
@@ -236,6 +303,7 @@ async function openFolder(id) {
   closeCleanup = undefined;
   folderBoundsCache = null;
   folderBackdrop.classList.remove('backdrop-leaving');
+  const wasOpening = launch.classList.contains('folder-opening');
   launch.classList.remove('folder-opening', 'folder-closing');
   if (!folderId && id) rootPage = currentPage;
   folderId = id;
@@ -246,7 +314,7 @@ async function openFolder(id) {
   }
   renderGrid();
   if (id) {
-    void folderShell.offsetWidth;
+    if (wasOpening) void folderShell.offsetWidth;
     launch.classList.add('folder-opening');
     openTimer = setTimeout(() => {
       launch.classList.remove('folder-opening');
@@ -311,8 +379,9 @@ function pageCount() {
 let pageAnimTimer;
 function animatePage(direction) {
   if (prefersCalmMotion()) return;
+  const hadAnim = grid.classList.contains('page-next') || grid.classList.contains('page-prev');
   grid.classList.remove('page-next', 'page-prev');
-  void grid.offsetWidth;
+  if (hadAnim) void grid.offsetWidth;
   grid.classList.add(direction > 0 ? 'page-next' : 'page-prev');
   clearTimeout(pageAnimTimer);
   pageAnimTimer = setTimeout(() => grid.classList.remove('page-next', 'page-prev'), 280);
@@ -360,7 +429,13 @@ pageDots.addEventListener('click', event => {
 // 只有点中图标本身才算点中磁贴；键盘触发的 click（detail 0）始终放行
 const onIcon = event => Boolean(event.target.closest('.icon')) || event.detail === 0;
 
-grid.addEventListener('click', event => {
+function openSettingsPanel() {
+  import('./settings/settings.js')
+    .then(({ openSettings }) => openSettings())
+    .catch(error => { launchStatus.textContent = error.message; });
+}
+
+function handleTileClick(event) {
   const tile = event.target.closest('.tile');
   if (!tile) return;
   if (!onIcon(event)) {
@@ -374,11 +449,125 @@ grid.addEventListener('click', event => {
   } else if (entry.folder) {
     openFolder(entry.id);
   } else {
-    import('./settings/settings.js')
-      .then(({ openSettings }) => openSettings())
-      .catch(error => { launchStatus.textContent = error.message; });
+    openSettingsPanel();
   }
+}
+
+grid.addEventListener('click', handleTileClick);
+dock.addEventListener('click', handleTileClick);
+dockSettings.addEventListener('click', event => {
+  if (!onIcon(event)) return;
+  openSettingsPanel();
 });
+
+function createTileItem(entry, openNewTab, uncached) {
+  const item = document.createElement('li');
+  const tile = document.createElement(entry.url ? 'a' : 'button');
+  tile.className = 'tile';
+  tile.dataset.tile = entry.id;
+  tile.title = entry.name;
+  tile.setAttribute('aria-label', entry.name);
+  const icon = document.createElement('span');
+  icon.className = 'icon';
+  icon.setAttribute('aria-hidden', 'true');
+  if (entry.url) {
+    tile.href = entry.url;
+    if (openNewTab) {
+      tile.target = '_blank';
+      tile.rel = 'noopener';
+    }
+    const origin = originOf(entry.url);
+    icon.dataset.origin = origin;
+    const cached = iconURLs.get(origin);
+    if (cached) {
+      showIcon(icon, cached);
+    } else {
+      icon.textContent = Array.from(entry.name)[0].toLocaleUpperCase();
+      uncached.push({ icon, origin });
+    }
+  } else if (entry.folder) {
+    tile.type = 'button';
+    icon.classList.add('folder');
+    for (const child of folderPreviews.get(entry.id) ?? EMPTY_LIST) {
+      const mini = document.createElement('span');
+      mini.className = 'icon mini';
+      const origin = originOf(child.url);
+      mini.dataset.origin = origin;
+      const cached = iconURLs.get(origin);
+      if (cached) {
+        showIcon(mini, cached);
+      } else {
+        mini.textContent = Array.from(child.name)[0].toLocaleUpperCase();
+        uncached.push({ icon: mini, origin });
+      }
+      icon.append(mini);
+    }
+  } else {
+    tile.type = 'button';
+    icon.classList.add('gear');
+    icon.append(gearTemplate.content.cloneNode(true));
+  }
+  tile.draggable = false;
+  const label = document.createElement('span');
+  label.className = 'tile-name';
+  label.textContent = entry.name;
+  tile.append(icon, label);
+  item.append(tile);
+  return item;
+}
+
+function hydrateUncachedIcons(uncached, isStale) {
+  if (!uncached.length) return;
+  const missing = [...new Set(uncached.map(item => item.origin))];
+  getAssets(missing).then(blobs => {
+    if (isStale()) return;
+    for (const { icon, origin } of uncached) {
+      if (!icon.isConnected) continue;
+      let url = iconURLs.get(origin);
+      if (!url) {
+        const blob = blobs.get(origin);
+        if (!blob) continue;
+        url = URL.createObjectURL(blob);
+        iconURLs.set(origin, url);
+      }
+      showIcon(icon, url);
+    }
+  }).catch(() => {});
+}
+
+function renderDock() {
+  dockGeneration++;
+  const active = document.activeElement;
+  const focusedInDock = Boolean(active?.closest?.('#dock'));
+  const focusedId = focusedInDock ? active?.dataset?.tile : undefined;
+  const focusedDockSettings = active === dockSettings;
+  const uncached = [];
+  const openNewTab = prefs.iconTarget === 'newtab';
+  if (prefs.showDock) {
+    const dockFragment = document.createDocumentFragment();
+    for (const entry of dockEntries) {
+      dockFragment.append(createTileItem(entry, openNewTab, uncached));
+    }
+    dock.replaceChildren(dockFragment);
+    const hasDockItems = dockEntries.length > 0;
+    dock.hidden = !hasDockItems;
+    dockDivider.hidden = !hasDockItems;
+  } else {
+    dock.replaceChildren();
+    dock.hidden = true;
+    dockDivider.hidden = true;
+  }
+  if (focusedDockSettings && !prefs.showDock) {
+    (grid.querySelector(`[data-tile="${CSS.escape(gear.id)}"]`) ?? launch).focus();
+  } else if (focusedId) {
+    const target = dock.querySelector(`[data-tile="${CSS.escape(focusedId)}"]`)
+      ?? grid.querySelector(`[data-tile="${CSS.escape(focusedId)}"]`)
+      ?? launch;
+    target.focus();
+  }
+  const current = dockGeneration;
+  hydrateUncachedIcons(uncached, () => current !== dockGeneration || !dock.isConnected);
+}
 
 function renderGrid({ hideBackdrop = true } = {}) {
   generation++;
@@ -399,88 +588,26 @@ function renderGrid({ hideBackdrop = true } = {}) {
   renderDots(count);
   const start = currentPage * pageSize;
   const end = Math.min(scoped.length, start + pageSize);
-  const focused = document.activeElement?.dataset.tile;
+  const active = document.activeElement;
+  const focusedInGrid = Boolean(active?.closest?.('#grid'));
+  const focusedId = focusedInGrid ? active?.dataset?.tile : undefined;
   const uncached = [];
   const fragment = document.createDocumentFragment();
   const openNewTab = prefs.iconTarget === 'newtab';
   for (let i = start; i < end; i++) {
-    const entry = scoped[i];
-    const item = document.createElement('li');
-    const tile = document.createElement(entry.url ? 'a' : 'button');
-    tile.className = 'tile';
-    tile.dataset.tile = entry.id;
-    tile.title = entry.name;
-    tile.setAttribute('aria-label', entry.name);
-    const icon = document.createElement('span');
-    icon.className = 'icon';
-    icon.setAttribute('aria-hidden', 'true');
-    if (entry.url) {
-      tile.href = entry.url;
-      if (openNewTab) {
-        tile.target = '_blank';
-        tile.rel = 'noopener';
-      }
-      const origin = originOf(entry.url);
-      icon.dataset.origin = origin;
-      const cached = iconURLs.get(origin);
-      if (cached) {
-        showIcon(icon, cached);
-      } else {
-        icon.textContent = Array.from(entry.name)[0].toLocaleUpperCase();
-        uncached.push({ icon, origin });
-      }
-    } else if (entry.folder) {
-      tile.type = 'button';
-      icon.classList.add('folder');
-      for (const child of folderPreviews.get(entry.id) ?? EMPTY_LIST) {
-        const mini = document.createElement('span');
-        mini.className = 'icon mini';
-        const origin = originOf(child.url);
-        mini.dataset.origin = origin;
-        const cached = iconURLs.get(origin);
-        if (cached) {
-          showIcon(mini, cached);
-        } else {
-          mini.textContent = Array.from(child.name)[0].toLocaleUpperCase();
-          uncached.push({ icon: mini, origin });
-        }
-        icon.append(mini);
-      }
-    } else {
-      tile.type = 'button';
-      icon.classList.add('gear');
-      icon.append(gearTemplate.content.cloneNode(true));
-    }
-    tile.draggable = false;
-    const label = document.createElement('span');
-    label.className = 'tile-name';
-    label.textContent = entry.name;
-    tile.append(icon, label);
-    item.append(tile);
-    fragment.append(item);
+    fragment.append(createTileItem(scoped[i], openNewTab, uncached));
   }
   grid.replaceChildren(fragment);
-  emptyHint.hidden = folder ? scoped.length !== 0 : scoped.length !== 1;
+  emptyHint.hidden = folder ? scoped.length !== 0 : entries.some(entry => entry.url || entry.folder);
   emptyHint.textContent = folder ? '这个文件夹是空的。可在空白处右键添加图标。' : '在空白处双指点按或右键，选择「添加图标」。键盘可按 Shift + F10。';
-  if (focused) grid.querySelector(`[data-tile="${CSS.escape(focused)}"]`)?.focus();
-  if (uncached.length) {
-    const current = generation;
-    const missing = [...new Set(uncached.map(item => item.origin))];
-    getAssets(missing).then(blobs => {
-      if (current !== generation || !grid.isConnected) return;
-      for (const { icon, origin } of uncached) {
-        if (!icon.isConnected) continue;
-        let url = iconURLs.get(origin);
-        if (!url) {
-          const blob = blobs.get(origin);
-          if (!blob) continue;
-          url = URL.createObjectURL(blob);
-          iconURLs.set(origin, url);
-        }
-        showIcon(icon, url);
-      }
-    }).catch(() => {});
+  if (focusedId) {
+    const target = grid.querySelector(`[data-tile="${CSS.escape(focusedId)}"]`)
+      ?? launch.querySelector(`[data-tile="${CSS.escape(focusedId)}"]`)
+      ?? launch;
+    target.focus();
   }
+  const current = generation;
+  hydrateUncachedIcons(uncached, () => current !== generation || !grid.isConnected);
 }
 
 function menuIcon(name) {
@@ -504,7 +631,14 @@ function action(label, name, run, disabled = false, icon) {
   button.disabled = disabled;
   button.onclick = async () => {
     launcherMenu.hidePopover();
-    (grid.querySelector(`[data-tile="${CSS.escape(menuTile?.dataset.tile ?? '')}"]`) ?? launch).focus();
+    const tileId = menuTile?.dataset.tile;
+    const primary = menuTileInDock ? dock : grid;
+    const focusTarget = tileId
+      ? (primary.querySelector(`[data-tile="${CSS.escape(tileId)}"]`)
+        ?? launch.querySelector(`[data-tile="${CSS.escape(tileId)}"]`)
+        ?? launch)
+      : launch;
+    focusTarget.focus();
     launchStatus.textContent = '';
     try {
       await run();
@@ -525,10 +659,9 @@ async function move(id, target, after) {
   }
 }
 
-function iconActions(tile) {  const list = scopedEntries();
-  const index = list.findIndex(entry => entry.id === tile.dataset.tile);
-  if (index < 0) return [];
-  const entry = list[index];
+function iconActions(tile) {
+  const entry = entryById.get(tile.dataset.tile);
+  if (!entry) return [];
   const buttons = [];
   let destructiveAction;
   if (entry.url) {
@@ -566,6 +699,13 @@ function iconActions(tile) {  const list = scopedEntries();
       launch.focus();
     }, false, 'trash');
   }
+  if (prefs.showDock) {
+    if (dockIdSet.has(entry.id)) {
+      buttons.push(action('移出 Dock', entry.name, () => changeDockIds(ids => unpinFromDock(ids, entry.id)), false, 'dock-out'));
+    } else {
+      buttons.push(action('固定到 Dock', entry.name, () => changeDockIds(ids => pinToDock(ids, entry.id)), false, 'dock-in'));
+    }
+  }
   if (destructiveAction) {
     const divider = document.createElement('hr');
     divider.className = 'menu-divider';
@@ -576,9 +716,11 @@ function iconActions(tile) {  const list = scopedEntries();
 }
 
 let menuTile;
+let menuTileInDock = false;
 
 function openLauncherMenu(x, y, tile) {
   menuTile = tile;
+  menuTileInDock = Boolean(tile?.closest?.('#dock'));
   const buttons = tile ? iconActions(tile) : [action('添加图标', '启动台', () => openEditor(), false, 'plus')];
   if (!buttons.length) {
     launcherMenu.hidePopover();
@@ -625,6 +767,7 @@ let wheelTimer;
 let wheelLocked = false;
 launch.addEventListener('wheel', event => {
   if (event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+  if (event.target.closest?.('#dock') && dock.scrollWidth > dock.clientWidth) return;
   if (pageCount() < 2) return;
   event.preventDefault();
   if (wheelLocked) return;
@@ -888,9 +1031,10 @@ async function ensureIcons() {
   }
 }
 
-function settleTile(id, point) {
+function settleTile(id, point, inDock = false) {
   if (!point || prefersCalmMotion()) return;
-  const tile = grid.querySelector(`[data-tile="${CSS.escape(id)}"]`);
+  const container = inDock ? dock : grid;
+  const tile = container.querySelector(`[data-tile="${CSS.escape(id)}"]`);
   const icon = tile?.querySelector('.icon');
   if (!icon) return;
   const box = icon.getBoundingClientRect();
@@ -903,6 +1047,12 @@ function settleTile(id, point) {
 }
 
 bindDrag(grid, {
+  dock,
+  dockShell,
+  canDock: () => prefs.showDock,
+  pinToDock: (id, target, after) => changeDockIds(ids => pinToDock(ids, id, target, after)),
+  unpinFromDock: id => changeDockIds(ids => unpinFromDock(ids, id)),
+  reorderDock: (id, target, after) => changeDockIds(ids => reorderDock(ids, id, target, after)),
   locked: () => prefs.lockLayout,
   folderOf: id => entryById.get(id)?.folderId ?? null,
   settle: settleTile,
@@ -915,7 +1065,10 @@ bindDrag(grid, {
   move,
   group: (source, target) => changeEntries(list => groupIcons(list, source, target)),
   folderExit: folderBackdrop,
-  refresh: renderGrid,
+  refresh: () => {
+    renderGrid();
+    renderDock();
+  },
   isInFolder: () => Boolean(folderId),
   shouldExitFolder(x, y) {
     if (!folderId) return false;
@@ -984,10 +1137,26 @@ iconChanges.onmessage = event => {
 };
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
+  let nextEntries = entries;
+  let nextDockIds = dockIds;
+  let entriesChanged = false;
+  let dockChanged = false;
   if (changes.entries) {
     if (ownEntriesWrite > 0) ownEntriesWrite--;
-    else showEntries(changes.entries.newValue ?? [gear]);
+    else {
+      nextEntries = changes.entries.newValue ?? [gear];
+      entriesChanged = true;
+    }
   }
+  if (changes.dockIds) {
+    if (ownDockWrite > 0) ownDockWrite--;
+    else {
+      nextDockIds = Array.isArray(changes.dockIds.newValue) ? changes.dockIds.newValue : [];
+      dockChanged = true;
+    }
+  }
+  if (entriesChanged) showEntries(nextEntries, nextDockIds);
+  else if (dockChanged) showDock(nextDockIds);
   if (changes.showNames) {
     applyNames(changes.showNames.newValue);
     folderBoundsCache = null;
@@ -1020,9 +1189,12 @@ chrome.storage.onChanged.addListener((changes, area) => {
       if (nextSize !== pageSize) {
         pageSize = nextSize;
         currentPage = 0;
-        renderGrid();
+        showEntries(entries);
+      } else if (changes.showDock) {
+        showEntries(entries);
       } else if (changes.iconTarget) {
         renderGrid();
+        renderDock();
       } else if (changes.showDots) {
         renderDots(pageCount());
       }
@@ -1032,7 +1204,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 window.addEventListener('pagehide', event => {
   if (!event.persisted) resetIconURLs();
 });
-chrome.storage.local.get(['entries', 'showNames', 'searchEngine', 'customEngines', ...PREF_KEYS]).then(async saved => {
+chrome.storage.local.get(['entries', 'dockIds', 'showNames', 'searchEngine', 'customEngines', ...PREF_KEYS]).then(async saved => {
   prefs = readPrefs({ ...saved, ...pendingPrefChanges });
   prefsHydrated = true;
   applyPrefs(prefs);
@@ -1043,13 +1215,47 @@ chrome.storage.local.get(['entries', 'showNames', 'searchEngine', 'customEngines
   if (searchEngines[saved.searchEngine]) searchEngine = saved.searchEngine;
   renderSearchEngine();
   const stored = await ensureEntries(saved.entries);
-  const cleaned = collapseSmallFolders(stored);
-  await cacheIcons(cleaned.filter(entry => !entry.folderId).slice(0, pageSize), cleaned);
-  showEntries(cleaned);
+  const migrated = migrateDockData(stored, saved.dockIds);
+  const cleaned = collapseSmallFolders(migrated.entries);
+  setEntries(cleaned, migrated.dockIds);
+  await cacheIcons([...rootEntries.slice(0, pageSize), ...dockEntries]);
+  renderGrid();
+  renderDock();
   if (prefs.focusSearch && !prefs.hideSearch) searchInput.focus();
-  if (cleaned !== stored) changeEntries(list => list).catch(() => {
-    launchStatus.textContent = '文件夹整理未保存，请重新打开新标签页。';
-  });
+  if (cleaned !== stored || migrated.migrated) {
+    navigator.locks.request('launch-tab-entries', async () => {
+      const current = await chrome.storage.local.get(['entries', 'dockIds']);
+      const baseEntries = await ensureEntries(current.entries);
+      const mig = migrateDockData(baseEntries, current.dockIds);
+      const nextEntries = collapseSmallFolders(mig.entries);
+      const nextDockIds = sanitizeDockIds(mig.dockIds, nextEntries);
+      const entriesChanged = nextEntries !== baseEntries;
+      const dockChanged = Array.isArray(current.dockIds)
+        ? (nextDockIds.length !== current.dockIds.length || nextDockIds.some((id, i) => id !== current.dockIds[i]))
+        : nextDockIds.length > 0;
+      const payload = {};
+      if (entriesChanged) {
+        payload.entries = nextEntries;
+        ownEntriesWrite++;
+      }
+      if (dockChanged) {
+        payload.dockIds = nextDockIds;
+        ownDockWrite++;
+      }
+      if (Object.keys(payload).length) {
+        try {
+          await chrome.storage.local.set(payload);
+        } catch (error) {
+          if ('entries' in payload) ownEntriesWrite--;
+          if ('dockIds' in payload) ownDockWrite--;
+          throw error;
+        }
+      }
+      showEntries(nextEntries, nextDockIds);
+    }).catch(() => {
+      launchStatus.textContent = '文件夹整理未保存，请重新打开新标签页。';
+    });
+  }
   scheduleIdle(() => {
     cacheIcons(entries).catch(() => {});
   });

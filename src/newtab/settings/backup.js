@@ -1,6 +1,6 @@
 import { askAction } from '../dialog.js';
 import { iconChanges } from '../icons.js';
-import { assetStore, gear, getAllBlobAssets, sanitizeEntries, seedEntries } from '../storage.js';
+import { assetStore, gear, getAllBlobAssets, migrateDockData, sanitizeDockIds, sanitizeEntries, seedEntries } from '../storage.js';
 
 const maxFileSize = 40 * 1024 * 1024;
 
@@ -22,7 +22,8 @@ async function mapBatched(items, batchSize, fn) {
 }
 
 async function exportBackup() {
-  const { entries, showNames, nameHover } = await chrome.storage.local.get(['entries', 'showNames', 'nameHover']);
+  const { entries, dockIds, showNames, nameHover, showDock } = await chrome.storage.local.get(['entries', 'dockIds', 'showNames', 'nameHover', 'showDock']);
+  const { entries: cleanEntriesList, dockIds: cleanDockIds } = migrateDockData(entries ?? [gear], dockIds);
   const assets = await getAllBlobAssets();
   const encoded = Object.fromEntries(await mapBatched(
     Object.entries(assets),
@@ -31,11 +32,13 @@ async function exportBackup() {
   ));
   const backup = {
     app: 'launch-tab',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
-    entries: entries ?? [gear],
+    entries: cleanEntriesList,
+    dockIds: cleanDockIds,
     showNames: showNames === true,
     nameHover: nameHover === true,
+    showDock: showDock !== false,
     assets: encoded
   };
   const url = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: 'application/json' }));
@@ -61,7 +64,7 @@ async function importBackup(text) {
   } catch {
     throw new Error('这不是有效的 JSON 备份文件。');
   }
-  if (payload?.app !== 'launch-tab' || payload.version !== 1) {
+  if (payload?.app !== 'launch-tab' || ![1, 2].includes(payload.version)) {
     throw new Error('这个文件不是 Launch Tab 的备份，或版本不受支持。');
   }
   const entries = cleanEntries(payload.entries);
@@ -74,15 +77,33 @@ async function importBackup(text) {
     if (total > maxFileSize) throw new Error('备份中的图片总大小超过 40 MB。');
     items.push([key, value]);
   }
-  const decoded = await mapBatched(items, 8, async ([key, value]) => [key, await (await fetch(value)).blob()]);
   const confirmed = await askAction({
     title: '导入备份？',
-    message: `将用 ${entries.length - 1} 个入口和 ${decoded.length} 个图片覆盖当前启动台，现有数据会被替换。`,
+    message: `将用 ${entries.length - 1} 个入口和 ${items.length} 个图片覆盖当前启动台，现有数据会被替换。`,
     accept: '导入并覆盖',
     destructive: true
   });
   if (!confirmed) return;
-  await chrome.storage.local.set({ entries, showNames: payload.showNames === true, nameHover: payload.nameHover === true, iconsRefresh: true });
+  const decoded = await mapBatched(items, 8, async ([key, value]) => [key, await (await fetch(value)).blob()]);
+  const restored = {
+    entries,
+    dockIds: [],
+    showNames: payload.showNames === true,
+    nameHover: payload.nameHover === true,
+    iconsRefresh: true
+  };
+  if (payload.version >= 2) {
+    const legacyDockIds = payload.entries
+      .filter(item => item?.dock === true && typeof item.id === 'string' && item.id !== gear.id)
+      .map(item => item.id);
+    const rawDockIds = [
+      ...(Array.isArray(payload.dockIds) ? payload.dockIds : []),
+      ...legacyDockIds
+    ];
+    restored.dockIds = sanitizeDockIds(rawDockIds, entries);
+    restored.showDock = payload.showDock !== false;
+  }
+  await chrome.storage.local.set(restored);
   await assetStore('readwrite', store => {
     store.clear();
     for (const [key, blob] of decoded) store.put(blob, key);
@@ -104,6 +125,15 @@ export function bindBackupControls() {
     }
   };
   const dataStatus = byId('data-status');
+  byId('clear-dock').onclick = async () => {
+    if (!await askAction({ title: '清空 Dock？', message: '只移除 Dock 里的快捷方式，主页的网站和文件夹不会被删除。', accept: '清空 Dock', destructive: true })) return;
+    try {
+      await chrome.storage.local.set({ dockIds: [] });
+      dataStatus.textContent = 'Dock 已清空。';
+    } catch {
+      dataStatus.textContent = '清空失败，请重试。';
+    }
+  };
   byId('clear-icons').onclick = async () => {
     if (!await askAction({ title: '清空图标缓存？', message: '网址会保留，图标下次按需重新获取。', accept: '清空缓存', destructive: true })) return;
     try {
@@ -119,7 +149,7 @@ export function bindBackupControls() {
     if (!await askAction({ title: '恢复默认网站？', message: '当前入口和文件夹会被内置网站替换。', accept: '恢复默认', destructive: true })) return;
     try {
       const seeded = await seedEntries();
-      await chrome.storage.local.set({ entries: seeded.length ? [...seeded, gear] : [gear], iconsRefresh: true });
+      await chrome.storage.local.set({ entries: seeded.length ? [...seeded, gear] : [gear], dockIds: [], iconsRefresh: true });
       dataStatus.textContent = '已恢复默认网站。';
     } catch {
       dataStatus.textContent = '恢复失败，请重试。';

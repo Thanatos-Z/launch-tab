@@ -8,6 +8,10 @@ function reorderIcons(list, id, target, after) {
   return next;
 }
 
+function withoutFolder({ folderId, ...entry }) {
+  return entry;
+}
+
 function groupIcons(list, sourceId, targetId) {
   const source = list.find(entry => entry.id === sourceId);
   const target = list.find(entry => entry.id === targetId);
@@ -20,10 +24,6 @@ function groupIcons(list, sourceId, targetId) {
   return list.filter(entry => entry !== source).flatMap(entry => entry === target
     ? [folder, { ...target, folderId: folder.id }, { ...cleanSource, folderId: folder.id }]
     : [entry]);
-}
-
-function withoutFolder({ folderId, ...entry }) {
-  return entry;
 }
 
 export function collapseSmallFolders(list) {
@@ -41,6 +41,34 @@ export function collapseSmallFolders(list) {
     const remaining = children.get(entry.id)?.[0];
     return remaining ? [withoutFolder(remaining)] : [];
   });
+}
+
+export function pinToDock(dockIds, id, targetId, after = true) {
+  if (!id || id === 'settings') return dockIds;
+  if (targetId === id && dockIds.includes(id)) return dockIds;
+  const next = dockIds.filter(item => item !== id);
+  if (targetId) {
+    const index = next.indexOf(targetId);
+    if (index >= 0) {
+      next.splice(index + Number(after), 0, id);
+      return next;
+    }
+  }
+  next.push(id);
+  return next;
+}
+
+export function unpinFromDock(dockIds, id) {
+  return dockIds.filter(item => item !== id);
+}
+
+export function reorderDock(dockIds, id, targetId, after) {
+  if (!dockIds.includes(id) || !dockIds.includes(targetId)) {
+    throw new Error('Dock 入口已在另一个标签页修改。');
+  }
+  const next = dockIds.filter(item => item !== id);
+  next.splice(next.indexOf(targetId) + Number(after), 0, id);
+  return next;
 }
 
 export function moveOutRelative(list, id, target, after) {
@@ -79,7 +107,7 @@ export function moveOutOfFolder(list, id, folderId) {
   return next;
 }
 
-export function bindDrag(grid, { locked, canGroup, move, group, folderExit, moveOut, flipPage, crossPage, refresh, pageSize, isInFolder, shouldExitFolder, exitFolder, isFolder, folderOf, settle, moveOutRelative, moveOutInto, moveOutToEnd, onError }) {
+export function bindDrag(grid, { dock, dockShell, canDock, pinToDock: dockPin, unpinFromDock: dockUnpin, reorderDock: dockReorder, locked, canGroup, move, group, folderExit, moveOut, flipPage, crossPage, refresh, pageSize, isInFolder, shouldExitFolder, exitFolder, isFolder, folderOf, settle, moveOutRelative, moveOutInto, moveOutToEnd, onError }) {
   let gridRect = null;
   let hoverRect = null;
   const invalidateRects = () => {
@@ -97,30 +125,37 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
     return x < box.left + zone ? -1 : x > box.right - zone ? 1 : 0;
   };
 
+  const shiftAnims = new WeakMap();
+
   // 空位换位置时，让其他图标从旧位置平滑滑到新位置。
-  function shiftLayout(mutate) {
+  function shiftLayout(container, mutate) {
     hoverRect = null;
     if (prefersCalmMotion()) {
       mutate();
       return;
     }
-    const tiles = [...grid.querySelectorAll('.tile[data-tile]')];
-    const before = new Map();
-    for (const tile of tiles) {
-      before.set(tile.dataset.tile, tile.getBoundingClientRect());
+    const draggingTile = session?.tile;
+    const tiles = [];
+    const before = [];
+    for (const tile of container.querySelectorAll('.tile[data-tile]')) {
+      if (tile === draggingTile) continue;
+      tiles.push(tile);
+      before.push(tile.getBoundingClientRect());
     }
     mutate();
     // 连续换位时先收掉上一次位移，再按布局位置重新计算，从当前视觉位置接着滑。
     for (const tile of tiles) {
-      for (const running of tile.getAnimations?.() ?? []) {
-        if (running.id === 'shift') running.cancel();
+      const running = shiftAnims.get(tile);
+      if (running) {
+        shiftAnims.delete(tile);
+        running.cancel();
       }
     }
     // 读写分离：先集中测量所有新位置，再集中触发动画，避免循环内交替读写触发布局抖动。
     const moves = [];
-    for (const tile of tiles) {
-      const previous = before.get(tile.dataset.tile);
-      if (!previous) continue;
+    for (let i = 0; i < tiles.length; i++) {
+      const tile = tiles[i];
+      const previous = before[i];
       const next = tile.getBoundingClientRect();
       const x = previous.left - next.left;
       const y = previous.top - next.top;
@@ -131,17 +166,31 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
         [{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }],
         { duration: 420, easing: 'cubic-bezier(.4, 0, .2, 1)' }
       );
-      if (animation) animation.id = 'shift';
+      if (animation) {
+        animation.id = 'shift';
+        shiftAnims.set(tile, animation);
+        const clear = () => {
+          if (shiftAnims.get(tile) === animation) shiftAnims.delete(tile);
+        };
+        animation.onfinish = clear;
+        animation.oncancel = clear;
+      }
     }
   }
 
   let session = null;
   let hoverTile = null;
   let hoverBackdrop = false;
+  let hoverDock = false;
   let mergeTimer = 0;
   let flipTimer = 0;
   let flipDirection = 0;
   let suppressClick = false;
+
+  function clearDockHover() {
+    if (hoverDock && dockShell) delete dockShell.dataset.drop;
+    hoverDock = false;
+  }
 
   function clearHover() {
     if (hoverTile) delete hoverTile.dataset.drop;
@@ -151,6 +200,7 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
     mergeTimer = 0;
     if (hoverBackdrop) delete folderExit.dataset.drop;
     hoverBackdrop = false;
+    clearDockHover();
   }
 
   function clearFlip() {
@@ -166,15 +216,42 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
   function endSession() {
     invalidateRects();
     if (!session) return;
+    if (session.frame) {
+      cancelAnimationFrame(session.frame);
+      session.frame = 0;
+    }
     session.ghost?.remove();
     session.tile.classList.remove('dragging');
+    session.tile.closest('li')?.classList.remove('drag-source');
+    session.li?.classList.remove('drag-source');
+    if (session.pushed) session.pushed.style.visibility = '';
+    if (session.li?.classList.contains('drag-slot')) {
+      session.li.remove();
+    } else if (!session.dropped && session.li?.isConnected) {
+      const parent = session.li.parentElement;
+      if (parent) {
+        if (session.originNext?.isConnected && session.originNext.parentElement === parent) {
+          parent.insertBefore(session.li, session.originNext);
+        } else if (session.originNext === null) {
+          parent.append(session.li);
+        }
+      }
+    }
     document.body.classList.remove('dragging-icon');
     window.removeEventListener('pointermove', onPointerMove);
     window.removeEventListener('pointerup', onPointerUp);
-    window.removeEventListener('pointercancel', onPointerUp);
+    window.removeEventListener('pointercancel', onPointerCancel);
     clearHover();
     clearFlip();
     session = null;
+  }
+
+  function onPointerCancel() {
+    if (!session) return;
+    const shouldRefresh = Boolean(session.flipped);
+    session.dropped = false;
+    endSession();
+    if (shouldRefresh) refresh?.();
   }
 
   function onPointerMove(event) {
@@ -198,6 +275,9 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
       session.id = tile.dataset.tile;
       tile.classList.add('dragging');
       session.ghost = tile.cloneNode(true);
+      if (session.fromDock || !tile.closest('#launch')?.classList.contains('show-names')) {
+        session.ghost.querySelector('.tile-name')?.remove();
+      }
       session.ghost.classList.add('ghost');
       document.body.append(session.ghost);
       document.body.classList.add('dragging-icon');
@@ -237,7 +317,9 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
       return;
     }
 
-    const direction = edgeAt(px);
+    const hit = document.elementFromPoint(px, py);
+    const overDock = Boolean(canDock?.() && dockShell && !dockShell.hidden && !isInFolder?.() && hit?.closest?.('#dock-shell'));
+    const direction = (overDock || session.fromDock) ? 0 : edgeAt(px);
     if (!direction) {
       clearFlip();
     } else if (direction !== flipDirection) {
@@ -278,8 +360,15 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
       }, 380);
     }
 
-    const hit = document.elementFromPoint(px, py);
+    if (overDock && !session.fromDock) {
+      hoverDock = true;
+      dockShell.dataset.drop = 'dock';
+    } else {
+      clearDockHover();
+    }
+
     const target = hit?.closest?.('.tile');
+    const targetInDock = Boolean(dock && target?.closest?.('#dock'));
     if (target && target.dataset.tile && target.dataset.tile !== session.id) {
       if (hoverBackdrop) {
         delete folderExit.dataset.drop;
@@ -294,19 +383,21 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
       }
       const lockedInto = target.dataset.drop === 'into';
       if (!lockedInto) {
-        const animating = isPageFlipping() || Boolean(target.getAnimations?.().some(a => a.id === 'shift'));
+        const animating = isPageFlipping() || shiftAnims.has(target);
         if (animating) hoverRect = null;
         const box = animating ? target.getBoundingClientRect() : (hoverRect ??= target.getBoundingClientRect());
         const ratio = (px - box.left) / box.width;
         const targetIsFolder = Boolean(isFolder?.(target.dataset.tile));
         const inZone = targetIsFolder ? ratio > .2 && ratio < .8 : ratio > .3 && ratio < .7;
-        const center = inZone && canGroup(session.id, target.dataset.tile);
+        const center = !session.fromDock && !targetInDock && inZone && canGroup(session.id, target.dataset.tile);
         const targetLi = target.closest?.('li');
-        if (session.li && targetLi && targetLi !== session.li) {
+        const sameContainer = session.fromDock === targetInDock && (!session.fromFolder || !session.exited);
+        const container = targetInDock ? dock : grid;
+        if (sameContainer && session.li && targetLi && targetLi !== session.li) {
           if (ratio >= .5) {
-            if (session.li.previousElementSibling !== targetLi) shiftLayout(() => targetLi.after(session.li));
+            if (session.li.previousElementSibling !== targetLi) shiftLayout(container, () => targetLi.after(session.li));
           } else if (session.li.nextElementSibling !== targetLi) {
-            shiftLayout(() => targetLi.before(session.li));
+            shiftLayout(container, () => targetLi.before(session.li));
           }
         }
         if (center) {
@@ -326,7 +417,13 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
       hoverBackdrop = true;
       folderExit.dataset.drop = 'out';
     } else {
-      clearHover();
+      if (hoverTile) delete hoverTile.dataset.drop;
+      hoverTile = null;
+      hoverRect = null;
+      clearTimeout(mergeTimer);
+      mergeTimer = 0;
+      if (hoverBackdrop) delete folderExit.dataset.drop;
+      hoverBackdrop = false;
     }
     session.ghost.style.transform = `translate3d(${px}px, ${py}px, 0) translate(-50%, -50%) scale(.92)`;
   }
@@ -350,15 +447,19 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
     }
     const moved = session.moved;
     const id = session.id;
+    const fromDock = Boolean(session.fromDock);
     if (!moved) {
       endSession();
       return;
     }
     event.preventDefault();
     const hit = document.elementFromPoint(event.clientX, event.clientY);
+    const hitDock = Boolean(canDock?.() && dockShell && !dockShell.hidden && !isInFolder?.() && hit?.closest?.('#dock-shell'));
     const target = hit?.closest?.('.tile');
-    const intoTarget = hoverTile?.dataset.drop === 'into' ? hoverTile
-      : target?.dataset.drop === 'into' ? target : null;
+    const targetInDock = Boolean(dock && target?.closest?.('#dock'));
+    const intoTarget = (fromDock || targetInDock) ? null
+      : hoverTile?.dataset.drop === 'into' ? hoverTile
+        : target?.dataset.drop === 'into' ? target : null;
     let targetId = intoTarget?.dataset.tile ?? target?.dataset.tile;
     let drop = intoTarget ? 'into' : undefined;
     let after = false;
@@ -366,8 +467,9 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
       const box = target.getBoundingClientRect();
       after = (event.clientX - box.left) / box.width >= .5;
     }
-    const edgeDir = target ? 0 : edgeAt(event.clientX);
-    if (session.li && drop !== 'into' && !edgeDir) {
+    const edgeDir = (target || hitDock || fromDock) ? 0 : edgeAt(event.clientX);
+    const crossContainer = (fromDock && !hitDock && !targetInDock) || (!fromDock && (hitDock || targetInDock));
+    if (session.li && !crossContainer && drop !== 'into' && !edgeDir) {
       const previous = session.li.previousElementSibling?.querySelector?.('.tile');
       const next = session.li.nextElementSibling?.querySelector?.('.tile');
       if (previous) {
@@ -380,9 +482,9 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
         targetId = undefined;
       }
       // 往前翻时，移除原图标会把后一页首个图标拉回当前页；用“插到它后面”抵消这一格。
-      if (session.flipped && session.flipDirection > 0 && previous) {
+      if (!fromDock && session.flipped && session.flipDirection > 0 && previous) {
         after = true;
-      } else if (session.flipped && session.flipDirection > 0 && next) {
+      } else if (!fromDock && session.flipped && session.flipDirection > 0 && next) {
         targetId = next.dataset.tile;
         after = true;
       }
@@ -390,18 +492,35 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
     // 只要在文件夹面板和标题之外松手，就算拖出，不依赖拖动过程中是否命中了遮罩。
     const outsidePanel = hoverBackdrop || (hit && !hit.closest?.('#folder-shell') && !hit.closest?.('#folder-bar'));
     const droppedOut = Boolean(!folderExit.closest('[hidden]') && outsidePanel);
-    const crossed = !targetId && !droppedOut ? edgeDir : 0;
+    const crossed = !targetId && !droppedOut && !fromDock && !hitDock ? edgeDir : 0;
     const fromFolder = Boolean(session.fromFolder && session.exited);
     const sourceFolder = session.sourceFolder;
     const intoFolder = Boolean(targetId && isFolder?.(targetId));
     const point = { x: event.clientX, y: event.clientY };
-    session.dropped = Boolean((targetId && targetId !== id) || droppedOut || crossed || fromFolder);
+    const pinningToDock = !fromDock && (hitDock || targetInDock);
+    session.dropped = !pinningToDock && Boolean((targetId && targetId !== id) || droppedOut || crossed || fromFolder || crossContainer);
     endSession();
     suppressClick = true;
     setTimeout(() => { suppressClick = false; }, 400);
     let acted = false;
+    let settleInDock = false;
+    let shouldSettle = true;
     try {
-      if (fromFolder && targetId === sourceFolder) {
+      if (fromDock) {
+        if (!hitDock && !targetInDock) {
+          await dockUnpin?.(id);
+          acted = true;
+          shouldSettle = false;
+        } else if (targetId && targetId !== id) {
+          await dockReorder?.(id, targetId, after);
+          acted = true;
+          settleInDock = true;
+        }
+      } else if (hitDock || targetInDock) {
+        await dockPin?.(id, targetInDock ? targetId : undefined, after);
+        acted = true;
+        settleInDock = true;
+      } else if (fromFolder && targetId === sourceFolder) {
         await moveOutInto?.(id, targetId);
         acted = true;
       } else if (fromFolder) {
@@ -427,44 +546,51 @@ export function bindDrag(grid, { locked, canGroup, move, group, folderExit, move
       } else if (droppedOut) {
         await moveOut(id, point);
         acted = true;
+        shouldSettle = false;
       } else if (crossed) {
         acted = await crossPage?.(id, crossed) ?? false;
         if (!acted) refresh?.();
       }
-      if (acted) settle?.(id, point);
+      if (acted && shouldSettle) settle?.(id, point, settleInDock);
     } catch {
+      refresh?.();
       onError();
     }
   }
 
-  grid.addEventListener('dragstart', event => event.preventDefault());
+  function bindContainer(container, inDock) {
+    if (!container) return;
+    container.addEventListener('dragstart', event => event.preventDefault());
+    container.addEventListener('pointerdown', event => {
+      if (locked?.() || event.button !== 0 || event.target.closest('input, textarea, [contenteditable="true"]')) return;
+      const tile = event.target.closest('.tile');
+      if (!tile || !tile.dataset.tile) return;
+      if (session) endSession();
+      session = {
+        tile,
+        x: event.clientX,
+        y: event.clientY,
+        moved: false,
+        ghost: null,
+        id: tile.dataset.tile,
+        fromDock: inDock,
+        fromFolder: !inDock && Boolean(isInFolder?.()),
+        sourceFolder: folderOf?.(tile.dataset.tile) ?? null
+      };
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerCancel);
+    }, { passive: true });
+    container.addEventListener('click', event => {
+      if (!suppressClick) return;
+      suppressClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
+  }
 
-  grid.addEventListener('pointerdown', event => {
-    if (locked?.() || event.button !== 0 || event.target.closest('input, textarea, [contenteditable="true"]')) return;
-    const tile = event.target.closest('.tile');
-    if (!tile || !tile.dataset.tile) return;
-    if (session) endSession();
-    session = {
-      tile,
-      x: event.clientX,
-      y: event.clientY,
-      moved: false,
-      ghost: null,
-      id: tile.dataset.tile,
-      fromFolder: Boolean(isInFolder?.()),
-      sourceFolder: folderOf?.(tile.dataset.tile) ?? null
-    };
-    window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
-    window.addEventListener('pointercancel', onPointerUp);
-  }, { passive: true });
-
-  grid.addEventListener('click', event => {
-    if (!suppressClick) return;
-    suppressClick = false;
-    event.preventDefault();
-    event.stopPropagation();
-  }, true);
+  bindContainer(grid, false);
+  bindContainer(dock, true);
 }
 
 export { groupIcons, reorderIcons, withoutFolder };

@@ -179,7 +179,7 @@ function bindSearchEngine(saved) {
 
 const settingKeys = [
   'showNames', 'nameHover',
-  'autoIcons', 'iconService', 'hideSearch', 'calmMotion', 'showDots', 'lockLayout', 'focusSearch',
+  'autoIcons', 'iconService', 'hideSearch', 'calmMotion', 'hoverScale', 'showDots', 'showDock', 'dockSize', 'dockGap', 'lockLayout', 'focusSearch',
   'theme', 'fontScale', 'iconRadius', 'iconTarget', 'gridCols', 'gridRows',
   'iconSize', 'gridGap', 'searchWidth', 'searchTarget', 'autoIconsEvery', 'iconQuality',
   'searchEngine', 'customEngines'
@@ -205,7 +205,15 @@ async function mount() {
   bindToggle('icon-service', 'iconService', saved, () => {}, true);
   bindToggle('hide-search', 'hideSearch', saved);
   bindToggle('calm-motion', 'calmMotion', saved);
+  bindToggle('hover-scale', 'hoverScale', saved, () => {}, true);
   bindToggle('show-dots', 'showDots', saved, () => {}, true);
+  const syncDockControls = enabled => {
+    byId('dock-size').disabled = !enabled;
+    byId('dock-gap').disabled = !enabled;
+  };
+  bindToggle('show-dock', 'showDock', saved, syncDockControls, true);
+  bindSelect('dock-size', 'dockSize', ['compact', 'standard', 'large'], saved, { fallback: 'standard' });
+  bindSelect('dock-gap', 'dockGap', ['tight', 'normal', 'roomy'], saved, { fallback: 'normal' });
   bindToggle('lock-layout', 'lockLayout', saved);
   bindToggle('focus-search', 'focusSearch', saved);
   bindSelect('theme-select', 'theme', ['dark', 'light', 'system'], saved, { fallback: 'dark' });

@@ -29,6 +29,8 @@ function applyWallpaper(value = {}) {
   if (color) document.body.style.setProperty('--wallpaper-color', color);
   else document.body.style.removeProperty('--wallpaper-color');
   document.body.style.setProperty('--wallpaper-blur', `${blur}px`);
+  if (blur > 0) document.body.style.setProperty('--wallpaper-filter', `blur(${blur}px)`);
+  else document.body.style.removeProperty('--wallpaper-filter');
   wallpaperImage.style.objectFit = fit === 'contain' ? 'contain' : 'cover';
   const imageChanged = image
     ? (imageId ? imageId !== currentImageId || !wallpaperURL : image !== currentImageBlob)
@@ -61,6 +63,8 @@ async function resizeWallpaper(file) {
     bitmap.close();
   }
   return new Promise((resolve, reject) => canvas.toBlob(blob => {
+    canvas.width = 0;
+    canvas.height = 0;
     if (blob) resolve(blob);
     else reject(new Error('无法保存这张图片。'));
   }, 'image/webp', .88));

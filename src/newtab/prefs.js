@@ -12,9 +12,13 @@ export const DEFAULT_PREFS = {
   searchTarget: 'current',
   focusSearch: false,
   showDots: true,
+  showDock: true,
+  dockSize: 'standard',
+  dockGap: 'normal',
   lockLayout: false,
   nameHover: false,
   iconService: true,
+  hoverScale: true,
   calmMotion: false
 };
 
@@ -25,6 +29,8 @@ const options = {
   iconRadius: ['square', 'rounded', 'circle'],
   iconTarget: ['current', 'newtab'],
   gridGap: ['tight', 'normal', 'roomy'],
+  dockSize: ['compact', 'standard', 'large'],
+  dockGap: ['tight', 'normal', 'roomy'],
   searchWidth: ['narrow', 'standard', 'wide'],
   searchTarget: ['current', 'newtab']
 };
@@ -49,7 +55,9 @@ export function readPrefs(saved = {}) {
   prefs.focusSearch = saved.focusSearch === true;
   prefs.lockLayout = saved.lockLayout === true;
   prefs.showDots = saved.showDots !== false;
+  prefs.showDock = saved.showDock !== false;
   prefs.iconService = saved.iconService !== false;
+  prefs.hoverScale = saved.hoverScale !== false;
   return prefs;
 }
 
@@ -63,18 +71,33 @@ export function applyNames(value) {
 
 export function applyPrefs(prefs) {
   const root = document.documentElement;
-  const systemLight = window.matchMedia?.('(prefers-color-scheme: light)').matches;
-  root.dataset.theme = prefs.theme === 'system' ? (systemLight ? 'light' : 'dark') : prefs.theme;
-  root.dataset.font = prefs.fontScale;
-  root.dataset.icon = prefs.iconSize;
-  root.dataset.radius = prefs.iconRadius;
-  root.dataset.gap = prefs.gridGap;
-  root.dataset.searchWidth = prefs.searchWidth;
-  root.dataset.nameHover = String(prefs.nameHover);
-  root.dataset.hideSearch = String(prefs.hideSearch);
-  root.classList.toggle('calm-motion', prefs.calmMotion);
-  root.style.setProperty('--grid-cols', prefs.gridCols);
-  root.style.setProperty('--grid-rows', prefs.gridRows);
+  const theme = prefs.theme === 'system'
+    ? (window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+    : prefs.theme;
+  const nextData = {
+    theme,
+    font: prefs.fontScale,
+    icon: prefs.iconSize,
+    radius: prefs.iconRadius,
+    gap: prefs.gridGap,
+    searchWidth: prefs.searchWidth,
+    nameHover: String(prefs.nameHover),
+    hideSearch: String(prefs.hideSearch),
+    showDock: String(prefs.showDock),
+    dockSize: prefs.dockSize,
+    dockGap: prefs.dockGap,
+    hoverScale: String(prefs.hoverScale)
+  };
+  for (const [key, value] of Object.entries(nextData)) {
+    if (root.dataset[key] !== value) root.dataset[key] = value;
+  }
+  if (root.classList.contains('calm-motion') !== prefs.calmMotion) {
+    root.classList.toggle('calm-motion', prefs.calmMotion);
+  }
+  const cols = String(prefs.gridCols);
+  if (root.style.getPropertyValue('--grid-cols') !== cols) root.style.setProperty('--grid-cols', cols);
+  const rows = String(prefs.gridRows);
+  if (root.style.getPropertyValue('--grid-rows') !== rows) root.style.setProperty('--grid-rows', rows);
 }
 
 export const BUILT_IN_ENGINES = {

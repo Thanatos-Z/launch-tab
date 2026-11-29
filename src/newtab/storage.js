@@ -128,11 +128,12 @@ function sanitizeEntries(value, { keepFolderIds = false } = {}) {
       continue;
     }
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
+    const folderId = keepFolderIds && typeof item.folderId === 'string' ? item.folderId : undefined;
     entries.push({
       id: item.id,
       name: String(item.name || url.hostname).slice(0, 120),
       url: url.href,
-      ...(keepFolderIds && typeof item.folderId === 'string' ? { folderId: item.folderId } : {})
+      ...(folderId ? { folderId } : {})
     });
   }
   if (keepFolderIds) {
@@ -141,6 +142,48 @@ function sanitizeEntries(value, { keepFolderIds = false } = {}) {
     }
   }
   return entries;
+}
+
+function sanitizeDockIds(value, entries) {
+  if (!Array.isArray(value) || !value.length) return [];
+  let validIds;
+  if (entries instanceof Map || entries instanceof Set) {
+    validIds = entries;
+  } else {
+    validIds = new Set();
+    for (const entry of entries) {
+      if (entry && typeof entry.id === 'string' && entry.id && entry.id !== gear.id) {
+        validIds.add(entry.id);
+      }
+    }
+  }
+  const seen = new Set();
+  const result = [];
+  for (const id of value) {
+    if (typeof id !== 'string' || id === gear.id || !validIds.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  return result;
+}
+
+function migrateDockData(entries, storedDockIds) {
+  let entriesChanged = false;
+  const legacyIds = [];
+  const nextEntries = entries.map(entry => {
+    if (!entry || !('dock' in entry)) return entry;
+    entriesChanged = true;
+    if (entry.dock === true && entry.id !== gear.id) legacyIds.push(entry.id);
+    const { dock, ...rest } = entry;
+    return rest;
+  });
+  const cleanedEntries = entriesChanged ? nextEntries : entries;
+  const combined = Array.isArray(storedDockIds) ? [...storedDockIds, ...legacyIds] : legacyIds;
+  const dockIds = sanitizeDockIds(combined, cleanedEntries);
+  const dockChanged = Array.isArray(storedDockIds)
+    ? dockIds.length !== storedDockIds.length || dockIds.some((id, i) => id !== storedDockIds[i])
+    : dockIds.length > 0;
+  return { entries: cleanedEntries, dockIds, migrated: entriesChanged || dockChanged };
 }
 
 async function seedEntries() {
@@ -171,4 +214,4 @@ function includesOrigin(list, origin) {
   return list.some(entry => entry.url && originOf(entry.url) === origin);
 }
 
-export { assetStore, ensureEntries, gear, getAllBlobAssets, getAssetKeys, getAssets, hasAsset, includesOrigin, originOf, readEntries, sanitizeEntries, seedEntries };
+export { assetStore, ensureEntries, gear, getAllBlobAssets, getAssetKeys, getAssets, hasAsset, includesOrigin, migrateDockData, originOf, readEntries, sanitizeDockIds, sanitizeEntries, seedEntries };

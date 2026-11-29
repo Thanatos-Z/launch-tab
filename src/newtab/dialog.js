@@ -1,15 +1,9 @@
 export async function loadDialog(moduleURL, name) {
-  const url = new URL(name + '.html', moduleURL);
-  const response = await fetch(url);
-  if (!response.ok) throw new Error('未能打开界面，请重试。');
-  const template = document.createElement('template');
-  // This source is a bundled extension file, never user-provided HTML.
-  template.innerHTML = await response.text();
-  const dialog = template.content.querySelector('dialog');
+  const htmlUrl = new URL(name + '.html', moduleURL);
   const stylesheet = document.createElement('link');
   stylesheet.rel = 'stylesheet';
   stylesheet.href = new URL(name + '.css', moduleURL);
-  await new Promise((resolve, reject) => {
+  const cssReady = new Promise((resolve, reject) => {
     stylesheet.onload = resolve;
     stylesheet.onerror = () => {
       stylesheet.remove();
@@ -17,6 +11,19 @@ export async function loadDialog(moduleURL, name) {
     };
     document.head.append(stylesheet);
   });
+  let html;
+  try {
+    const [response] = await Promise.all([fetch(htmlUrl), cssReady]);
+    if (!response.ok) throw new Error('未能打开界面，请重试。');
+    html = await response.text();
+  } catch (error) {
+    stylesheet.remove();
+    throw error;
+  }
+  const template = document.createElement('template');
+  // This source is a bundled extension file, never user-provided HTML.
+  template.innerHTML = html;
+  const dialog = template.content.querySelector('dialog');
   document.body.append(dialog);
   return dialog;
 }

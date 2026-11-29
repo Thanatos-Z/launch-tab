@@ -10,7 +10,7 @@
   <script type="module" src="newtab.js"></script>
 </head>
 <body>
-  <div id="wallpaper" aria-hidden="true" hidden><img id="wallpaper-image" alt=""></div>
+  <div id="wallpaper" aria-hidden="true" hidden><img id="wallpaper-image" alt="" decoding="async"></div>
   <main>
     <section id="launch" tabindex="0" aria-label="Launch Tab" aria-describedby="empty">
       <form id="search-form" role="search">
@@ -29,6 +29,13 @@
         </nav>
         <p id="empty" hidden>在空白处双指点按或右键，选择「添加图标」。键盘可按 Shift + F10。</p>
       </div>
+      <nav id="dock-shell" aria-label="Dock">
+        <button id="dock-settings" class="tile" type="button" title="设置" aria-label="设置">
+          <span class="icon gear" aria-hidden="true"><svg class="ui-icon gear-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="../../assets/icons.svg#gear"/></svg></span>
+        </button>
+        <span id="dock-divider" class="dock-divider" aria-hidden="true" hidden></span>
+        <ul id="dock" aria-label="Dock 快捷入口" hidden></ul>
+      </nav>
       <p id="launch-status" role="status"></p>
       <p id="load-error" role="alert"></p>
     </section>
